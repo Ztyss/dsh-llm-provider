@@ -286,6 +286,32 @@ check('含 OpenAI Completions', p.options.some((t) => t.indexOf('OpenAI Completi
 check('不含 bedrock（宿主路由不了）', p.options.every((t) => t.indexOf('Bedrock') === -1), p.options)
 await shot('protocol-custom.png')
 
+console.log('== S6 旧宿主（/provider/presets 不带 apiGroups）→ 不得退化成固定 4 种')
+// 用户 11-25 报「添加时协议始终四个」：宿主未重载时接口没带 apiGroups，
+// 客户端必须收敛成「默认（跟随目录）」并给出原因，绝不猜成 4 种。
+await cdp.send('Page.navigate', { url: 'file:///' + join(here, 'harness.html').replace(/\\/g, '/') + '?addable=1&noApiGroups=1' })
+await sleep(1200)
+if (await cdp.eval('window.__ready === true') !== true) throw new Error('harness not ready (noApiGroups)')
+await openAddPanel()
+await pickPreset('OpenCode Go')
+p = await proto()
+check('协议退化为只读（不是 4 项下拉）', p.isReadonly === true && p.isSelect === false, p)
+check('只读文案仍是「默认（跟随目录）」', p.roText === '默认（跟随目录）', p)
+const pendingTitle = await cdp.eval(`(function(){
+  var pi = ${PANEL}; if (pi < 0) return null
+  var rows = document.querySelectorAll('.pv_pc')[pi].querySelectorAll('.pv_line.pv_row')
+  for (var i = 0; i < rows.length; i += 1) {
+    var sp = rows[i].querySelector('span')
+    if (sp !== null && sp.textContent === '协议') {
+      var ro = rows[i].querySelector('span.pv_ro')
+      return ro === null ? null : ro.title
+    }
+  }
+  return null
+})()`)
+check('给出去因提示（提示重载插件）', typeof pendingTitle === 'string' && pendingTitle.indexOf('重载') !== -1, pendingTitle)
+await shot('protocol-legacy-host.png')
+
 const failed = checks.filter((c) => c.ok !== true)
 console.log((failed.length === 0 ? 'PASS' : 'FAIL') + ': ' + (checks.length - failed.length) + '/' + checks.length + ' 项通过'
   + (failed.length > 0 ? '；失败项：' + failed.map((c) => c.name).join(' | ') : ''))

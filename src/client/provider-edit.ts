@@ -155,6 +155,13 @@ export interface ApiChoice {
   apis: string[]
   /** 是否给「默认（跟随目录）」这一项（值为空串 = 不写 api）。 */
   allowDefault: boolean
+  /**
+   * 目录数据缺失（宿主没带 `apiGroups`，或这家在目录里一个模型都没有）。
+   *
+   * 这时只能按「跟随目录」处理，**绝不能退化成「宿主的 4 种都行」**——那会让每家
+   * 看起来都支持 google 之类的协议（用户 11-25 报的就是这个现象，根因是宿主未重载）。
+   */
+  pending?: boolean
 }
 
 /**
@@ -165,15 +172,22 @@ export interface ApiChoice {
  *     宿主路由不了的协议（bedrock 这类）不给选，选了配置校验也过不去）；
  *   - 目录内单协议 → 只读「默认」：写死唯一协议会绕过目录 provider 复用，丢掉
  *     适配器包装（azure 的 baseUrl 归一化、openrouter 的 byApi 映射）；
- *   - 目录外（`apiGroups` 为空）→ 下拉：宿主全部协议，**不给默认**——不写 api 时
+ *   - 目录内但**拿不到分组** → 只读「默认」并标 `pending`（不猜）；
+ *   - 目录外（`custom: true`）→ 下拉：宿主全部协议，**不给默认**——不写 api 时
  *     宿主没有目录可回退，会直接报 "route must name one"。
- * @param preset - `/provider/presets` 里的一条（缺字段/非对象按目录外处理）。
+ * @param preset - `/provider/presets` 里的一条（缺字段/非对象按数据缺失处理）。
  */
 export function apiChoiceOf(preset: unknown): ApiChoice {
   const record = (preset !== null && typeof preset === 'object' ? preset : {}) as Record<string, unknown>
+  // 目录外：端点/协议全由用户填，宿主那 4 种都能路由；但没目录可回退，不给「默认」
+  if (record['custom'] === true) {
+    return { mode: 'select', apis: [...PROVIDER_API_OPTIONS], allowDefault: false, pending: false }
+  }
   const rawGroups = Array.isArray(record['apiGroups']) ? record['apiGroups'] : []
   if (rawGroups.length === 0) {
-    return { mode: 'select', apis: [...PROVIDER_API_OPTIONS], allowDefault: false }
+    // 目录内但拿不到分组：老宿主（未重载，接口没带 apiGroups）或目录里没有模型。
+    // 只给「默认」，不给具体协议——猜一组等于把用户骗进坏配置。
+    return { mode: 'readonly', apis: [], allowDefault: true, pending: true }
   }
   const apis: string[] = []
   for (const group of rawGroups) {
@@ -183,7 +197,7 @@ export function apiChoiceOf(preset: unknown): ApiChoice {
     if (api === '' || PROVIDER_API_OPTIONS.indexOf(api) === -1) continue
     if (apis.indexOf(api) === -1) apis.push(api)
   }
-  return { mode: apis.length > 1 ? 'select' : 'readonly', apis, allowDefault: true }
+  return { mode: apis.length > 1 ? 'select' : 'readonly', apis, allowDefault: true, pending: false }
 }
 
 /**

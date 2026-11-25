@@ -108,18 +108,27 @@ if (!Array.isArray(PROVIDER_API_OPTIONS)) {
   check('单协议 → 只读', single.mode === 'readonly')
   check('单协议 → 仍算「默认」可用', single.allowDefault === true)
 
-  const custom = apiChoiceOf({ id: 'custom-gateway', api: 'openai-completions', apiGroups: [] })
-  check('目录外 → 下拉', custom.mode === 'select')
+  const custom = apiChoiceOf({ id: 'custom-gateway', custom: true, api: 'openai-completions', apiGroups: [] })
+  check('目录外（custom 入口）→ 下拉', custom.mode === 'select')
   check('目录外 → 不给「默认」', custom.allowDefault === false)
   check('目录外 → 全是宿主允许的协议', custom.apis.length === PROVIDER_API_OPTIONS.length)
+  check('目录外 → 不标 pending', custom.pending === false)
 
   // 目录协议不在宿主允许集（bedrock 的认证配置形状表达不了）→ 只剩「默认」
   const bedrock = apiChoiceOf({ id: 'amazon-bedrock', apiGroups: [{ api: 'bedrock-converse-stream', baseURL: '', models: 208 }] })
   check('宿主路由不了的协议不进选项', bedrock.mode === 'readonly' && bedrock.apis.length === 0)
 
-  // 非对象 / 缺 apiGroups：按目录外处理，绝不抛
+  // 旧宿主（未重载）/ 接口没带 apiGroups：绝不能退化成「4 种都行」——
+  // 那会让每家看起来都支持 google（用户 11-25 报的就是这个现象）。
+  const legacyHost = apiChoiceOf({ id: 'deepseek', label: 'DeepSeek', configured: true })
+  check('apiGroups 缺失 → 只读默认（不猜 4 种）', legacyHost.mode === 'readonly' && legacyHost.apis.length === 0)
+  check('apiGroups 缺失 → 标 pending', legacyHost.pending === true)
+  const emptyGroups = apiChoiceOf({ id: 'x', apiGroups: [] })
+  check('目录内但分组为空 → 同样只读默认', emptyGroups.mode === 'readonly' && emptyGroups.apis.length === 0 && emptyGroups.pending === true)
+
+  // 非对象：没有 custom 标记、也没有分组 → 同样按「数据缺失」处理，绝不猜
   const broken = apiChoiceOf(undefined)
-  check('缺数据按目录外处理', broken.mode === 'select' && broken.allowDefault === false)
+  check('缺数据 → 只读默认且 pending', broken.mode === 'readonly' && broken.allowDefault === true && broken.pending === true)
 }
 
 // ---- 0c. 选协议时端点联动 ----
