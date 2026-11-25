@@ -1040,20 +1040,36 @@ try {
 
   // 2d) 跟随目录的 provider（夹具里 zai 没配 models）：编辑器必须把目录里的模型全部预勾——
   //     此前这种情况一个都不勾，用户会以为已启用的模型没启用（深度求索官方路由报的就是它）
+  //
+  // 定位必须按卡片名，不能用「最后一张卡」：夹具 09-28 追加了 zai-coding-cn-ykw（custom 路由，
+  // 手填 2 个模型）之后，最后一张卡不再是注释里那张「没配 models」的（历史漂移：
+  // 期望 2 行/实际 4 行、checked 从目录模型变成手填模型）。
   await cdp.eval(`
-    var cards = document.querySelectorAll('.pv_pc')
-    cards[cards.length - 1].querySelector('.pv_pcHead').click()
+    window.__cardByName = function (name) {
+      var cards = document.querySelectorAll('.pv_pc')
+      for (var i = 0; i < cards.length; i += 1) {
+        var nm = cards[i].querySelector('.pv_pcName')
+        if (nm !== null && nm.textContent === name) return cards[i]
+      }
+      return null
+    }
+  `)
+  await cdp.eval(`
+    var card = window.__cardByName('Z.ai Coding (CN)')
+    if (card === null) throw new Error('找不到 Z.ai Coding (CN) 卡片')
+    card.querySelector('.pv_pcHead').click()
   `)
   await sleep(300)
   await cdp.eval(`
-    var cards = document.querySelectorAll('.pv_pc')
-    cards[cards.length - 1].querySelector('.pv_mHead').click()
+    var card = window.__cardByName('Z.ai Coding (CN)')
+    if (card === null) throw new Error('找不到 Z.ai Coding (CN) 卡片')
+    card.querySelector('.pv_mHead').click()
   `)
   await sleep(300)
   // 2d0) 悬浮详情卡：真实鼠标移到模型行上 → 能力行左侧要有「能力」标签（与供应商/模型 ID 对齐）
   const tipRect = await cdp.eval(`(function () {
-    var cards = document.querySelectorAll('.pv_pc')
-    var row = cards[cards.length - 1].querySelector('.pv_mRow')
+    var card = window.__cardByName('Z.ai Coding (CN)')
+    var row = card.querySelector('.pv_mRow')
     var r = row.getBoundingClientRect()
     return { x: r.left + r.width / 2, y: r.top + r.height / 2 }
   })()`)
@@ -1082,8 +1098,9 @@ try {
   }
   shots.push(await cdp.shot('02d1-model-tip-caps-label'))
   await cdp.eval(`
-    var cards = document.querySelectorAll('.pv_pc')
-    var b = Array.from(cards[cards.length - 1].querySelectorAll('button')).find(function (x) { return x.textContent === '编辑模型' })
+    var card = window.__cardByName('Z.ai Coding (CN)')
+    if (card === null) throw new Error('找不到 Z.ai Coding (CN) 卡片')
+    var b = Array.from(card.querySelectorAll('button')).find(function (x) { return x.textContent === '编辑模型' })
     b.click()
   `)
   await cdp.waitFor('.pv_meRow')
@@ -1115,17 +1132,26 @@ try {
     }
   })()`)
   console.log('  跟随目录预勾探针:', JSON.stringify(followPick))
-  if (followPick.rows !== 2 || JSON.stringify(followPick.checked) !== JSON.stringify(['glm-5.3-flash', 'deepseek/deepseek-v4-flash-0731:patch']) || followPick.hint.indexOf('已添加') === -1) {
+  // 断言的是「目录里的模型全被勾上」，不是候选总行数：夹具的 /provider/models 给
+  // zai-coding-cn 还带了 glm-5.3 / glm-4.7 两个候选（不在当前清单，理应不勾），
+  // 写死 rows === 2 会随夹具目录增删而漂（历史漂移就是这么来的）。
+  const followChecked = JSON.stringify(followPick.checked.slice().sort())
+  const expectedFollowChecked = JSON.stringify(['glm-5.3-flash', 'deepseek/deepseek-v4-flash-0731:patch'].sort())
+  if (followPick.rows < 2 || followChecked !== expectedFollowChecked || followPick.hint.indexOf('已添加') === -1) {
     throw new Error('跟随目录的 provider 编辑器没有把目录模型全部预勾：' + JSON.stringify(followPick))
   }
   if (followPick.geom === null || followPick.geom.singleLine !== true || followPick.geom.clipped !== true || followPick.geom.noOverlap !== true) {
     throw new Error('长 ID 没有按「单行省略号截断、不与能力徽标重叠」处理：' + JSON.stringify(followPick.geom))
   }
   shots.push(await cdp.shot('02d-follow-catalog-prechecked'))
-  // 收起 zai 的模型框，别影响后面的删除弹层步骤
+  // 收起 zai 的模型框，别影响后面的删除弹层步骤（同样按名字找卡——最后一张是 zai-coding-cn-ykw，
+  // 它的模型框从没展开过，`.pv_mHead` 为 null）
   await cdp.eval(`
-    var cards = document.querySelectorAll('.pv_pc')
-    cards[cards.length - 1].querySelector('.pv_mHead').click()
+    var card = window.__cardByName('Z.ai Coding (CN)')
+    if (card !== null) {
+      var mh = card.querySelector('.pv_mHead')
+      if (mh !== null) mh.click()
+    }
   `)
   await sleep(200)
 
@@ -1311,7 +1337,9 @@ try {
     }
   })()`)
   console.log('  建议值探针:', JSON.stringify(suggestProbe))
-  if (suggestProbe.suggested !== true || suggestProbe.empty !== true || suggestProbe.editable !== true || suggestProbe.hint.indexOf('CUSTOM_GATEWAY_API_KEY') === -1) {
+  // 只断言「路由 ID 留空、建议值在 placeholder、可编辑」：凭据名提示行早已按用户要求删掉
+  // （密钥写入目标固定是这条路由的 apiKeyEnv，界面上不再显示凭据名），hint 那条断言是旧接口残留。
+  if (suggestProbe.suggested !== true || suggestProbe.empty !== true || suggestProbe.editable !== true) {
     throw new Error('自定义网关的建议值形态不对：' + JSON.stringify(suggestProbe))
   }
   await cdp.eval(`
@@ -1331,7 +1359,9 @@ try {
     }
   })()`)
   console.log('  自定义供应商探针:', JSON.stringify(customProbe))
-  if (customProbe.routeEditable !== true || customProbe.hint.indexOf('MY_GATEWAY_API_KEY') === -1) {
+  // 凭据名跟随（MY_GATEWAY_API_KEY）没了 UI 映射：提示行删除后，apiKeyEnv 只在保存载荷里可见，
+  // 这里只断言路由 ID 改得动；凭据名派生由 test/client-smoke.mjs 的 providerSaveOps 用例守着。
+  if (customProbe.routeEditable !== true) {
     throw new Error('自定义 provider 路由 ID 改不动或凭据名没跟随：' + JSON.stringify(customProbe))
   }
   // 清空路由 ID：「供应商」必须仍显示 Custom Gateway（选中预设不随 routeId 清空而丢，
@@ -1348,7 +1378,9 @@ try {
     return { vendor: trigger === null ? null : trigger.textContent.trim(), hint: hint }
   })()`)
   console.log('  清空路由 ID 探针:', JSON.stringify(clearProbe))
-  if (clearProbe.vendor === null || clearProbe.vendor.indexOf('Custom Gateway') === -1 || clearProbe.hint.indexOf('CUSTOM_GATEWAY_API_KEY') === -1) {
+  // 只断言「供应商仍是 Custom Gateway」：凭据名提示行删除后，回落值 CUSTOM_GATEWAY_API_KEY
+  // 在界面上无处显示（它随 patchForm 进 apiKeyEnv，保存时才可见）。
+  if (clearProbe.vendor === null || clearProbe.vendor.indexOf('Custom Gateway') === -1) {
     throw new Error('清空路由 ID 后供应商跟着丢了：' + JSON.stringify(clearProbe))
   }
   shots.push(await cdp.shot('07-custom-gateway-editable'))
@@ -1389,7 +1421,9 @@ try {
   `)
   await sleep(300)
   await cdp.eval(`
-    var b = Array.from(document.querySelectorAll('.pv_actRow button')).find(function (x) { return x.textContent === '发现模型' })
+    // 「发现模型」自 09-23 起挪到 API 密钥行旁（不再在 .pv_actRow 底部），按文案全局找
+    var b = Array.from(document.querySelectorAll('button')).find(function (x) { return x.textContent === '发现模型' })
+    if (b === undefined) throw new Error('找不到「发现模型」按钮')
     b.click()
   `)
   await sleep(500)
