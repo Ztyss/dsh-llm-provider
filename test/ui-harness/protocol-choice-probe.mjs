@@ -1,0 +1,293 @@
+// 定向验证：添加面板的「协议」按 provider 事实给选项，选协议时地址联动（用户 11-25 决定）。
+//
+// 背景：宿主解析协议的顺序是 `request.api ?? base?.api ?? routeApi`——路由级 api 是**覆盖**
+// 语义，写一种就把该路由下所有模型重指成那一种。所以：
+//   - 目录内多协议家（opencode-go）必须逐协议列出，且给「默认（跟随目录）」；
+//   - 目录内单协议家只读「默认」（写唯一协议会绕过目录 provider 复用）；
+//   - 目录外（custom-gateway）只给宿主 supportedProtocols 的 4 种，且**不给默认**
+//     （不写 api 宿主会报 route must name one）。
+//   - 选协议 → API 地址自动填该协议在目录里的端点；选默认 → 清空（跟随目录）。
+import { spawn } from 'node:child_process'
+import { copyFileSync, mkdirSync, writeFileSync } from 'node:fs'
+import { join, dirname } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { tmpdir } from 'node:os'
+
+const here = dirname(fileURLToPath(import.meta.url))
+copyFileSync(process.env.CLIENT_SRC ?? join(here, '..', '..', 'lib', 'client.js'), join(here, 'client.js'))
+const outDir = process.env.SHOT_DIR ?? join(tmpdir(), 'dsh-lp-protocol')
+mkdirSync(outDir, { recursive: true })
+const PORT = 9363
+const chrome = spawn('C:/Program Files/Google/Chrome/Application/chrome.exe', [
+  '--headless=new', '--disable-gpu', '--no-first-run', '--hide-scrollbars',
+  `--remote-debugging-port=${PORT}`, `--user-data-dir=${join(tmpdir(), 'dsh-lp-pc-' + Date.now())}`, 'about:blank',
+], { stdio: 'ignore' })
+const kill = () => { try { chrome.kill('SIGKILL') } catch {} }
+process.on('exit', kill)
+setTimeout(() => { console.log('WATCHDOG: 60s 未完成，强制退出'); process.exit(2) }, 60000)
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
+async function versionInfo() {
+  for (let i = 0; i < 40; i += 1) {
+    try { const res = await fetch(`http://127.0.0.1:${PORT}/json/version`); if (res.ok) return res.json() } catch {}
+    await sleep(200)
+  }
+  throw new Error('chrome down')
+}
+class Cdp {
+  constructor(url) {
+    this.socket = new WebSocket(url)
+    this.id = 0
+    this.pending = new Map()
+    this.ready = new Promise((resolve) => { this.socket.onopen = () => resolve() })
+    this.socket.onmessage = (event) => {
+      const message = JSON.parse(String(event.data))
+      if (message.id !== undefined && this.pending.has(message.id)) {
+        const { resolve, reject } = this.pending.get(message.id)
+        this.pending.delete(message.id)
+        if (message.error !== undefined) reject(new Error(JSON.stringify(message.error)))
+        else resolve(message.result)
+      }
+    }
+  }
+  send(method, params = {}) {
+    this.id += 1
+    const id = this.id
+    return new Promise((resolve, reject) => {
+      this.pending.set(id, { resolve, reject })
+      this.socket.send(JSON.stringify({ id, method, params }))
+    })
+  }
+  async eval(expression) {
+    const result = await this.send('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true })
+    if (result.exceptionDetails !== undefined) throw new Error(result.exceptionDetails.text + ' ' + JSON.stringify(result.exceptionDetails.exception?.description ?? ''))
+    return result.result.value
+  }
+}
+await versionInfo()
+const list = await (await fetch(`http://127.0.0.1:${PORT}/json/list`)).json()
+const cdp = new Cdp(list.find((t) => t.type === 'page').webSocketDebuggerUrl)
+await cdp.ready
+await cdp.send('Page.enable')
+await cdp.send('Runtime.enable')
+await cdp.send('Emulation.setDeviceMetricsOverride', { width: 900, height: 1200, deviceScaleFactor: 1, mobile: false })
+await cdp.send('Page.navigate', { url: 'file:///' + join(here, 'harness.html').replace(/\\/g, '/') + '?addable=1' })
+await sleep(1200)
+if (await cdp.eval('window.__ready === true') !== true) throw new Error('harness not ready')
+
+// 添加面板 = 含 .pv_pickBtn 的那个 .pv_pc（卡片没有供应商下拉）
+const PANEL = `(function(){
+  var pcs = document.querySelectorAll('.pv_pc')
+  for (var i = 0; i < pcs.length; i += 1) { if (pcs[i].querySelector('.pv_pickBtn') !== null) return i }
+  return -1
+})()`
+
+const checks = []
+function check(name, cond, detail) {
+  checks.push({ name, ok: cond === true })
+  console.log((cond === true ? '  ok ' : '  FAIL ') + name + (detail !== undefined ? ' — ' + JSON.stringify(detail) : ''))
+}
+
+async function openAddPanel() {
+  await cdp.eval(`(function(){ var b = document.querySelector('.pv_addBtn'); if (b !== null) b.click(); return 'ok' })()`)
+  await sleep(250)
+  if (await cdp.eval(PANEL) < 0) throw new Error('add panel not rendered')
+}
+
+async function pickPreset(label) {
+  await cdp.eval(`(function(){
+    var pi = ${PANEL}; if (pi < 0) throw new Error('no add panel')
+    var panel = document.querySelectorAll('.pv_pc')[pi]
+    if (panel.querySelector('.pv_pickMenu') === null) panel.querySelector('.pv_pickBtn').click()
+    return 'ok'
+  })()`)
+  await sleep(200)
+  await cdp.eval(`(function(){
+    var pi = ${PANEL}; if (pi < 0) throw new Error('no add panel')
+    var items = document.querySelectorAll('.pv_pc')[pi].querySelectorAll('.pv_pickMenu .pv_pickItem')
+    for (var i = 0; i < items.length; i += 1) {
+      if (items[i].textContent.indexOf(${JSON.stringify(label)}) !== -1) { items[i].click(); return 'picked' }
+    }
+    throw new Error('preset not found: ' + ${JSON.stringify(label)})
+  })()`)
+  await sleep(250)
+}
+
+const PROTOCOL = `(function(){
+  var pi = ${PANEL}; if (pi < 0) return JSON.stringify({ panel: false })
+  var rows = document.querySelectorAll('.pv_pc')[pi].querySelectorAll('.pv_line.pv_row')
+  var row = null
+  for (var i = 0; i < rows.length; i += 1) {
+    var sp = rows[i].querySelector('span')
+    if (sp !== null && sp.textContent === '协议') { row = rows[i]; break }
+  }
+  if (row === null) return JSON.stringify({ row: false })
+  var trig = row.querySelector('.pv_selTrigger')
+  var val = row.querySelector('.pv_selValue')
+  var ro = row.querySelector('span.pv_ro')
+  var menu = row.querySelector('.pv_selMenu')
+  var opts = []
+  if (menu !== null) {
+    var os = menu.querySelectorAll('.pv_selOption')
+    for (var j = 0; j < os.length; j += 1) opts.push(os[j].textContent)
+  }
+  return JSON.stringify({
+    row: true,
+    isSelect: trig !== null,
+    triggerText: val === null ? null : val.textContent,
+    isReadonly: ro !== null,
+    roText: ro === null ? null : ro.textContent,
+    menuOpen: menu !== null,
+    options: opts,
+  })
+})()`
+
+const URLROW = `(function(){
+  var pi = ${PANEL}; if (pi < 0) return JSON.stringify({ panel: false })
+  var rows = document.querySelectorAll('.pv_pc')[pi].querySelectorAll('.pv_line.pv_row')
+  for (var i = 0; i < rows.length; i += 1) {
+    var sp = rows[i].querySelector('span')
+    if (sp !== null && sp.textContent === 'API 地址') {
+      var input = rows[i].querySelector('input.pv_field')
+      return JSON.stringify({ row: true, isInput: input !== null, value: input === null ? null : input.value, isRo: rows[i].querySelector('span.pv_ro') !== null })
+    }
+  }
+  return JSON.stringify({ row: false })
+})()`
+
+async function proto() { return JSON.parse(await cdp.eval(PROTOCOL)) }
+async function urlRow() { return JSON.parse(await cdp.eval(URLROW)) }
+
+async function openProtocolMenu() {
+  await cdp.eval(`(function(){
+    var pi = ${PANEL}; var rows = document.querySelectorAll('.pv_pc')[pi].querySelectorAll('.pv_line.pv_row')
+    for (var i = 0; i < rows.length; i += 1) {
+      var sp = rows[i].querySelector('span')
+      if (sp !== null && sp.textContent === '协议') {
+        var trig = rows[i].querySelector('.pv_selTrigger')
+        if (trig === null) throw new Error('protocol row is readonly')
+        if (rows[i].querySelector('.pv_selMenu') === null) trig.click()
+        return 'ok'
+      }
+    }
+    throw new Error('protocol row not found')
+  })()`)
+  await sleep(200)
+}
+
+async function pickProtocol(label) {
+  await cdp.eval(`(function(){
+    var pi = ${PANEL}; var rows = document.querySelectorAll('.pv_pc')[pi].querySelectorAll('.pv_line.pv_row')
+    for (var i = 0; i < rows.length; i += 1) {
+      var sp = rows[i].querySelector('span')
+      if (sp !== null && sp.textContent === '协议') {
+        var opts = rows[i].querySelectorAll('.pv_selMenu .pv_selOption')
+        for (var j = 0; j < opts.length; j += 1) {
+          if (opts[j].textContent.indexOf(${JSON.stringify(label)}) !== -1) { opts[j].click(); return 'picked' }
+        }
+        throw new Error('option not found: ' + ${JSON.stringify(label)})
+      }
+    }
+    throw new Error('protocol row not found')
+  })()`)
+  await sleep(250)
+}
+
+async function shot(name) {
+  const s = await cdp.send('Page.captureScreenshot', { format: 'png' })
+  writeFileSync(join(outDir, name), Buffer.from(s.data, 'base64'))
+  console.log('  shot → ' + name)
+}
+
+console.log('== S0 选中 opencode-go（多协议）')
+await openAddPanel()
+await pickPreset('OpenCode Go')
+let p = await proto()
+check('协议行是可点的下拉（不再只读）', p.row === true && p.isSelect === true && p.isReadonly === false, p)
+check('默认显示「默认（跟随目录）」', p.triggerText === '默认（跟随目录）', p)
+let u = await urlRow()
+check('地址是可编辑 input（全放开）', u.isInput === true && u.isRo === false, u)
+check('默认态地址为空（不写 baseURL）', u.value === '', u)
+await shot('protocol-multi-default.png')
+
+// 地址空着是目录内供应商的正常态（预设不预填 = 跟随目录），「发现模型」不能被地址空卡住
+const KEY_INPUT = `(function(){ var pi = ${PANEL}; if (pi < 0) return null; return document.querySelectorAll('.pv_pc')[pi].querySelector('input[type=password]') })()`
+const DISCOVER = `(function(){
+  var pi = ${PANEL}; if (pi < 0) return JSON.stringify({ panel: false })
+  var bs = document.querySelectorAll('.pv_pc')[pi].querySelectorAll('button')
+  for (var i = 0; i < bs.length; i += 1) {
+    if (bs[i].textContent === '发现模型' || bs[i].textContent === '发现中…') {
+      return JSON.stringify({ found: true, disabled: bs[i].disabled, label: bs[i].textContent })
+    }
+  }
+  return JSON.stringify({ found: false })
+})()`
+async function fill(expr, value) {
+  return cdp.eval(`(function(){
+    var el = ${expr}
+    if (el === null) return 'no-input'
+    var setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set
+    setter.call(el, ${JSON.stringify(value)})
+    el.dispatchEvent(new Event('change', { bubbles: true }))
+    return 'ok'
+  })()`)
+}
+
+console.log('== S0b 目录内供应商：地址空也能「发现模型」')
+await fill(KEY_INPUT, 'sk-test')
+await sleep(250)
+const disc = JSON.parse(await cdp.eval(DISCOVER))
+check('发现模型按钮可点（不再要求地址）', disc.found === true && disc.disabled === false, disc)
+u = await urlRow()
+check('地址仍是空（跟随目录）', u.value === '', u)
+await fill(KEY_INPUT, '')
+await sleep(200)
+
+console.log('== S1 展开：默认 + 该家 4 种协议')
+await openProtocolMenu()
+p = await proto()
+check('菜单已展开', p.menuOpen === true, p)
+check('共 5 项（默认 + 4 种）', p.options.length === 5, p.options)
+check('第 1 项是「默认（跟随目录）」', p.options[0] === '默认（跟随目录）', p.options)
+check('含 OpenAI Responses', p.options.some((t) => t.indexOf('OpenAI Responses') !== -1), p.options)
+check('含 Google Generative AI', p.options.some((t) => t.indexOf('Google Generative AI') !== -1), p.options)
+await shot('protocol-menu.png')
+
+console.log('== S2 选 OpenAI Responses → 地址联动到该协议端点')
+await pickProtocol('OpenAI Responses')
+p = await proto()
+check('协议显示 OpenAI Responses', p.triggerText === 'OpenAI Responses', p)
+u = await urlRow()
+check('地址自动填 /go/openai/v1', u.value === 'https://opencode.ai/inference/go/openai/v1', u)
+await shot('protocol-responses.png')
+
+console.log('== S3 选回「默认」→ 地址清空（跟随目录）')
+await openProtocolMenu()
+await pickProtocol('默认（跟随目录）')
+u = await urlRow()
+check('地址清空', u.value === '', u)
+p = await proto()
+check('协议显示「默认（跟随目录）」', p.triggerText === '默认（跟随目录）', p)
+
+console.log('== S4 单协议家（deepseek）→ 只读「默认」')
+await pickPreset('DeepSeek')
+p = await proto()
+check('协议是只读文案', p.isReadonly === true && p.isSelect === false, p)
+check('只读文案是「默认（跟随目录）」', p.roText === '默认（跟随目录）', p)
+
+console.log('== S5 目录外（custom-gateway）→ 4 项、无「默认」')
+await pickPreset('Custom Gateway')
+p = await proto()
+check('协议是可点下拉', p.isSelect === true, p)
+await openProtocolMenu()
+p = await proto()
+check('共 4 项（宿主 supportedProtocols）', p.options.length === 4, p.options)
+check('没有「默认（跟随目录）」项', p.options.every((t) => t.indexOf('默认') === -1), p.options)
+check('含 OpenAI Completions', p.options.some((t) => t.indexOf('OpenAI Completions') !== -1), p.options)
+check('不含 bedrock（宿主路由不了）', p.options.every((t) => t.indexOf('Bedrock') === -1), p.options)
+await shot('protocol-custom.png')
+
+const failed = checks.filter((c) => c.ok !== true)
+console.log((failed.length === 0 ? 'PASS' : 'FAIL') + ': ' + (checks.length - failed.length) + '/' + checks.length + ' 项通过'
+  + (failed.length > 0 ? '；失败项：' + failed.map((c) => c.name).join(' | ') : ''))
+console.log('screenshots → ' + outDir)
+process.exit(failed.length === 0 ? 0 : 1)

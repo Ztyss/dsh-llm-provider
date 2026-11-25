@@ -174,7 +174,9 @@ await shot('addpanel-initial.png')
 console.log('== S1 只填密钥 ==')
 await fill(KEY_INPUT, 'sk-test'); await sleep(200)
 s = await snap()
-check('① 密钥有、地址空 → 两按钮仍置灰', s.discoverDisabled === true && s.queryDisabled === true, s)
+// 11-25：目录内供应商的端点由目录给（预设不预填 baseURL = 跟随目录），地址空着是正常态。
+// 「发现模型」不再要求地址（宿主对目录内路由直接由目录回答）；「查询配置」要端点，仍置灰。
+check('① 密钥有、地址空 → 发现模型可点、查询配置仍置灰', s.discoverDisabled === false && s.queryDisabled === true, s)
 
 console.log('== S2 清密钥、地址打到一半（锁死复现点）==')
 await fill(KEY_INPUT, ''); await sleep(150)
