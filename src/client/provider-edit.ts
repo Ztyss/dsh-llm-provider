@@ -33,8 +33,22 @@ export interface ProviderEditForm {
   apiKeyEnv: string
 }
 
-/** 可编辑的协议种类（与官方 pi-ai 的 adapter 名一致）。 */
-export const PROVIDER_API_OPTIONS: readonly string[] = ['openai-completions', 'anthropic-messages']
+/**
+ * 可显式指定的协议（宿主 `@deepseek-ai/dsh-llm-pi-ai` 的 `PROTOCOLS` 表镜像）。
+ *
+ * 宿主 `provider.ts:48-53` 只认这 4 种；`config.ts:358` 的 `api: z.union(supportedProtocols())`
+ * 会拒绝其它值。bedrock / vertex / azure / codex / mistral 不在表里不是因为没人用，而是
+ * 它们的认证（SigV4 / project+location / api-version / OAuth）这套配置形状表达不了——
+ * 显式覆盖只会拿到一个认证不了的 provider。宿主扩表时这里同步。
+ *
+ * 顺序即界面顺序：手写网关最常说的协议排前面（宿主注释明确把 openai-completions 排首位）。
+ */
+export const PROVIDER_API_OPTIONS: readonly string[] = [
+  'openai-completions',
+  'openai-responses',
+  'anthropic-messages',
+  'google-generative-ai',
+]
 
 /**
  * 协议的人类可读文案：界面上不裸露 api 串（用户 09-23 批注）。
@@ -43,6 +57,8 @@ export const PROVIDER_API_OPTIONS: readonly string[] = ['openai-completions', 'a
 export function providerApiLabel(api: string): string {
   if (api === 'anthropic-messages') return 'Anthropic Messages'
   if (api === 'openai-completions') return 'OpenAI Completions'
+  if (api === 'openai-responses') return 'OpenAI Responses'
+  if (api === 'google-generative-ai') return 'Google Generative AI'
   return api
 }
 
@@ -129,4 +145,89 @@ export function validateProviderEdit(form: ProviderEditForm, original?: Provider
  */
 export function isProviderEditDirty(form: ProviderEditForm, original: ProviderEditForm): boolean {
   return providerEditSaveOps('_', form, original).length > 0
+}
+
+/** 协议选择的形态：只读（等同默认）还是下拉。 */
+export interface ApiChoice {
+  /** readonly = 这家的目录协议至多一种，界面上不给下拉。 */
+  mode: 'readonly' | 'select'
+  /** 可选的具体协议（已按宿主 supportedProtocols 过滤，顺序即目录顺序）。 */
+  apis: string[]
+  /** 是否给「默认（跟随目录）」这一项（值为空串 = 不写 api）。 */
+  allowDefault: boolean
+}
+
+/**
+ * 一条预设的协议选择形态。
+ *
+ * 判据是预设自带的 `apiGroups`（宿主 `/provider/presets` 按 (provider, api) 聚合出来）：
+ *   - 目录内多协议 → 下拉：默认 + 这些协议（与宿主 `supportedProtocols()` 求交，
+ *     宿主路由不了的协议（bedrock 这类）不给选，选了配置校验也过不去）；
+ *   - 目录内单协议 → 只读「默认」：写死唯一协议会绕过目录 provider 复用，丢掉
+ *     适配器包装（azure 的 baseUrl 归一化、openrouter 的 byApi 映射）；
+ *   - 目录外（`apiGroups` 为空）→ 下拉：宿主全部协议，**不给默认**——不写 api 时
+ *     宿主没有目录可回退，会直接报 "route must name one"。
+ * @param preset - `/provider/presets` 里的一条（缺字段/非对象按目录外处理）。
+ */
+export function apiChoiceOf(preset: unknown): ApiChoice {
+  const record = (preset !== null && typeof preset === 'object' ? preset : {}) as Record<string, unknown>
+  const rawGroups = Array.isArray(record['apiGroups']) ? record['apiGroups'] : []
+  if (rawGroups.length === 0) {
+    return { mode: 'select', apis: [...PROVIDER_API_OPTIONS], allowDefault: false }
+  }
+  const apis: string[] = []
+  for (const group of rawGroups) {
+    const api = group !== null && typeof group === 'object'
+      ? String((group as Record<string, unknown>)['api'] ?? '')
+      : ''
+    if (api === '' || PROVIDER_API_OPTIONS.indexOf(api) === -1) continue
+    if (apis.indexOf(api) === -1) apis.push(api)
+  }
+  return { mode: apis.length > 1 ? 'select' : 'readonly', apis, allowDefault: true }
+}
+
+/**
+ * 选某个协议时 API 地址应该变成什么。
+ *
+ * 「协议和地址对应变化」（用户 11-25 决定）：选具体协议就把该协议在目录里的端点
+ * 填入地址框；选默认（空串）则清空——空 = 不写 baseURL = 跟随目录。
+ * 找不到对应分组时给空串，让用户自己填，不猜一个可能错的端点。
+ * @param preset - `/provider/presets` 里的一条。
+ * @param api - 选中的协议（空串代表「默认（跟随目录）」）。
+ * @returns 该协议的目录端点；没有就是空串。
+ */
+export function baseURLForApi(preset: unknown, api: string): string {
+  if (api === '') return ''
+  const record = (preset !== null && typeof preset === 'object' ? preset : {}) as Record<string, unknown>
+  const rawGroups = Array.isArray(record['apiGroups']) ? record['apiGroups'] : []
+  for (const group of rawGroups) {
+    if (group === null || typeof group !== 'object') continue
+    const entry = group as Record<string, unknown>
+    if (String(entry['api'] ?? '') !== api) continue
+    return typeof entry['baseURL'] === 'string' ? entry['baseURL'] : ''
+  }
+  return ''
+}
+
+/**
+ * 选「默认（跟随目录）」时，这条路由会不会因为含目录外模型而保存失败。
+ *
+ * 宿主解析协议的顺序是 `request.api ?? base?.api ?? routeApi`，其中 `routeApi` 只在
+ * 目录里该 provider 的协议**唯一**时有值；路由下声明了目录里没有的模型时，没有目录
+ * 条目可回退，宿主会直接拒绝。这里前置拦下，别等用户点保存才报错（用户 11-25 决定）。
+ * @param models - 路由声明/发现的模型清单（`{id}` 对象或裸字符串都认）。
+ * @param api - 表单里选的协议（空串 = 跟随目录）。
+ * @param knownIds - 目录里存在的模型 id 集合。
+ */
+export function needsExplicitApi(models: unknown, api: string, knownIds: ReadonlySet<string>): boolean {
+  if (String(api ?? '') !== '') return false
+  if (!Array.isArray(models)) return false
+  for (const model of models) {
+    let id = ''
+    if (typeof model === 'string') id = model
+    else if (model !== null && typeof model === 'object') id = String((model as Record<string, unknown>)['id'] ?? '')
+    if (id === '') continue
+    if (!knownIds.has(id)) return true
+  }
+  return false
 }

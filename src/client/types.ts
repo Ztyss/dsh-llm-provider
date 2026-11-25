@@ -175,6 +175,11 @@ export interface ProviderPreset {
   /** 路由在、凭据没值：仍算已配置，但下拉里不该禁选（选中就是去补密钥）。 */
   missingKey?: boolean
   custom?: boolean
+  /**
+   * 这家在目录里实际支持的协议分组（宿主按 (provider, api) 聚合）。
+   * 路由级 api 是覆盖语义，只有按这份事实给选项才不会把多协议家的模型静默重指。
+   */
+  apiGroups?: Array<{ api: string; baseURL: string; models: number }>
   /** 该预设的 baseURL 是否需要额外查询配置（step_plan 类，host 按适配器求值）。 */
   queryConfigNeeded?: boolean
 }

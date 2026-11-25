@@ -29,6 +29,40 @@ check('其余按名字升序', ascending)
 check('每项都有名字', presets.every((p) => typeof p.label === 'string' && p.label !== ''))
 check('每项 id 都是 kebab-case', presets.every((p) => /^[a-z][a-z0-9]*(-[a-z0-9]+)*$/.test(p.id)))
 
+// 每家的「协议分组」：路由级 api 是覆盖语义（宿主 catalog.ts:918 `request.api ?? base?.api`），
+// 写了就把该路由下所有模型重指成同一个协议，所以界面只能按目录事实列出这家支持哪些协议。
+const catalogPresets = presets.filter((p) => p.custom !== true)
+check('目录内供应商都带 apiGroups', catalogPresets.length > 0 && catalogPresets.every((p) => Array.isArray(p.apiGroups)))
+check(
+  'apiGroups 每项是 { api, baseURL, models }',
+  catalogPresets.every((p) => p.apiGroups.every(
+    (g) => typeof g.api === 'string' && g.api !== ''
+      && typeof g.baseURL === 'string' && typeof g.models === 'number' && g.models > 0,
+  )),
+)
+check('apiGroups 的 api 不重复', catalogPresets.every((p) => new Set(p.apiGroups.map((g) => g.api)).size === p.apiGroups.length))
+check('自定义网关没有协议分组', Array.isArray(last.apiGroups) && last.apiGroups.length === 0)
+
+// 目录内的预设不再预填 api/baseURL：路由级写了就覆盖目录值（不是兜底），
+// 多协议家（opencode-go 33 个模型分属 4 种）会被静默重指成一种协议。
+check('目录内预设不预填 api', catalogPresets.every((p) => p.api === undefined))
+check('目录内预设不预填 baseURL', catalogPresets.every((p) => p.baseURL === ''))
+// 自定义网关是目录外：不写 api 宿主会报 "route must name one"，必须预填
+check('自定义网关仍预填 openai-completions', last.api === 'openai-completions')
+
+const opencodeGo = presets.find((p) => p.id === 'opencode-go')
+if (opencodeGo !== undefined) {
+  check('opencode-go 是多协议（≥2 组）', opencodeGo.apiGroups.length >= 2)
+  check(
+    '模型总数等于各协议之和',
+    opencodeGo.models === opencodeGo.apiGroups.reduce((total, group) => total + group.models, 0),
+  )
+  const completions = opencodeGo.apiGroups.find((group) => group.api === 'openai-completions')
+  if (completions !== undefined) {
+    check('协议分组带该协议自己的端点', completions.baseURL.includes('opencode.ai'))
+  }
+}
+
 // billing 标记 = 这一家有没有余额查询适配器（没有也能添加，只是卡片不显示余量）
 check('自定义网关没有余额适配器', last.billing === false)
 if (presets.some((p) => p.id === 'kimi-coding')) {

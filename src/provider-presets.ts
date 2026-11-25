@@ -17,12 +17,30 @@ import { piAiName } from './pi-ai-names.js'
 import { NATIVE_EQUIVALENTS, labelOf, websiteOf } from './routes.js'
 import { findAdapter } from './adapters/registry.js'
 
+/** 一家供应商在目录里的一种 wire 协议。 */
+export interface ProviderApiGroup {
+  /** pi-ai 的协议名（openai-completions 这种）。 */
+  api: string
+  /** 目录里这个协议用的端点（模型条目自带的 baseUrl，取第一个非空）。 */
+  baseURL: string
+  /** 这个协议下有多少个模型。 */
+  models: number
+}
+
 /** 预设里一条供应商。 */
 export interface ProviderPreset {
   id: string
   label: string
   baseURL: string
   api: string | undefined
+  /**
+   * 这家在目录里实际支持的协议分组。
+   *
+   * 路由级 `api` 是**覆盖**语义（宿主 `catalog.ts:918`：`request.api ?? base?.api`）——
+   * 写了就把该路由下所有模型重指成同一个协议，所以界面只能按目录事实列出选项，
+   * 不能给一个全局协议表（那样选任何一个都会静默重指其它协议的模型）。
+   */
+  apiGroups: ProviderApiGroup[]
   apiKeyEnv: string
   websiteUrl: string | undefined
   models: number
@@ -46,6 +64,7 @@ interface PresetSource {
   models?: number
   label?: string
   custom?: boolean
+  apiGroups?: ProviderApiGroup[]
 }
 
 /** pi-ai 目录外只保留一个任意网关入口：端点、协议、名字全由用户自定义。 */
@@ -60,38 +79,56 @@ export function keyEnvOf(routeId: string): string {
 
 function makePreset(id: string, info: PresetSource): ProviderPreset {
   const baseURL = typeof info.baseURL === 'string' ? info.baseURL : ''
+  const apiGroups = Array.isArray(info.apiGroups) ? info.apiGroups : []
+  // 适配器判定用的端点：预设自己没给时回落到目录里的第一个非空端点。
+  // stepfun 这类适配器只认 baseURL（provider id 不作判据），预设不预填之后
+  // 这里若还传空串，它就会从「有余额能力」掉成「没有」。
+  const adapterBaseUrl = baseURL !== ''
+    ? baseURL
+    : apiGroups.find((group) => group.baseURL !== '')?.baseURL
   return {
     id,
     // 名字优先级：pi-ai 注册表原名 > 预设自带（EXTRA_PRESETS）> labelOf 按 id 拼
     label: piAiName(id) ?? info.label ?? labelOf(id),
     baseURL,
     api: info.api,
+    apiGroups,
     apiKeyEnv: keyEnvOf(id),
     websiteUrl: websiteOf(id),
-    models: typeof info.models === 'number' ? info.models : 0,
-    billing: findAdapter(id, baseURL) !== undefined,
-    queryConfigNeeded: (findAdapter(id, baseURL)?.queryConfigNeeded?.(baseURL || undefined)) === true,
+    models: typeof info.models === 'number' ? info.models : apiGroups.reduce((total, group) => total + group.models, 0),
+    billing: findAdapter(id, adapterBaseUrl) !== undefined,
+    queryConfigNeeded: (findAdapter(id, adapterBaseUrl)?.queryConfigNeeded?.(adapterBaseUrl)) === true,
     custom: info.custom === true,
   }
 }
 
 /** 全量预设：pi-ai 目录（动态）+ 补充预设，自定义入口排最后、其余按名字。 */
 export function buildPresets(): ProviderPreset[] {
-  const byProvider = new Map<string, PresetSource>()
+  // 按 (provider, api) 两段聚合：同一家在目录里可能横跨多种协议
+  // （opencode-go 33 个模型分属 4 种），聚合到一家一条 api 会丢信息。
+  const groupsByProvider = new Map<string, ProviderApiGroup[]>()
   for (const detail of loadModelDetails(activePiAiRoot())) {
-    let current = byProvider.get(detail.provider)
-    if (current === undefined) {
-      current = { api: detail.api, baseURL: '', models: 0 }
-      byProvider.set(detail.provider, current)
+    const api = typeof detail.api === 'string' ? detail.api : ''
+    let groups = groupsByProvider.get(detail.provider)
+    if (groups === undefined) {
+      groups = []
+      groupsByProvider.set(detail.provider, groups)
     }
-    current.models = (current.models ?? 0) + 1
-    if (current.baseURL === '' && typeof detail.baseUrl === 'string') current.baseURL = detail.baseUrl
+    let group = groups.find((entry) => entry.api === api)
+    if (group === undefined) {
+      group = { api, baseURL: '', models: 0 }
+      groups.push(group)
+    }
+    group.models += 1
+    if (group.baseURL === '' && typeof detail.baseUrl === 'string') group.baseURL = detail.baseUrl
   }
   const presets: ProviderPreset[] = []
   const seen = new Set<string>()
-  for (const [id, info] of byProvider) {
+  for (const [id, groups] of groupsByProvider) {
     seen.add(id)
-    presets.push(makePreset(id, info))
+    // 不预填 api/baseURL：路由级这两项是覆盖语义，预填会把该家的多协议模型
+    // 静默重指成同一种。留空 = 跟随目录，多协议才能共存。
+    presets.push(makePreset(id, { apiGroups: groups }))
   }
   for (const extra of EXTRA_PRESETS) {
     if (!seen.has(extra.id)) presets.push(makePreset(extra.id, extra))
