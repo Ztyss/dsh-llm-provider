@@ -1147,8 +1147,17 @@ function AddProviderPanel(props: AddProviderPanelProps) {
         // 路由级 api 是覆盖语义（宿主 catalog.ts:918），给全局表会让用户把多协议家静默重指成一种。
         (function () {
           var choice = apiChoiceOf(pickedPreset)
-          // 目录内单协议：只读「默认（跟随目录）」——写唯一协议只会绕过目录 provider 复用。
-          if (choice.mode === 'readonly') return roField(t('prov.followCatalog'))
+          // 目录内单协议 / 目录数据未就绪：只读「默认（跟随目录）」。
+          // 后者（老宿主没带 apiGroups）绝不能退化成「4 种都行」——那样每家都像支持所有协议。
+          if (choice.mode === 'readonly') {
+            return choice.pending === true
+              ? react.createElement(
+                  'span',
+                  { className: 'pv_field pv_ro', title: t('prov.protocolPending') },
+                  t('prov.followCatalog'),
+                )
+              : roField(t('prov.followCatalog'))
+          }
           var options = (choice.allowDefault === true ? [{ value: '', label: t('prov.followCatalog') }] : []).concat(
             choice.apis.map(function (option: string) {
               return { value: option, label: providerApiLabel(option) }
@@ -3671,8 +3680,22 @@ export function ProviderSettingsSection() {
             if (presets[rp].id === account.id) { routePreset = presets[rp]; break }
           }
           var routeChoice = apiChoiceOf(routePreset)
-          // 找不到预设（原生/手写路由）= 目录外：落到宿主那 4 种
-          var routeApis = routeChoice.apis.length > 0 ? routeChoice.apis : PROVIDER_API_OPTIONS
+          var routeForeign = routePreset === undefined || routePreset.custom === true
+          // 目录外（找不到预设 / custom 入口）→ 宿主那 4 种；
+          // 目录内但目录数据缺失（老宿主没带 apiGroups）→ 只留「默认」，不猜协议。
+          var routeApis = routeChoice.apis.length > 0
+            ? routeChoice.apis
+            : (routeForeign ? PROVIDER_API_OPTIONS.slice() : [])
+          var routeOptions: Array<{ value: string; label: string }> = [{ value: '', label: t('prov.followCatalog') }].concat(
+            routeApis.map(function (option: string) {
+              return { value: option, label: providerApiLabel(option) }
+            }),
+          )
+          // 当前值不在选项里（老配置写了目录外的协议 / 目录数据还没到）：补一条，
+          // 否则下拉触发器只能显示裸 api 串
+          if (editForm.api !== '' && routeApis.indexOf(editForm.api) === -1) {
+            routeOptions.push({ value: editForm.api, label: providerApiLabel(editForm.api) })
+          }
           bodyRows.push(
             react.createElement(
               'div',
@@ -3683,11 +3706,7 @@ export function ProviderSettingsSection() {
                 value: editForm.api,
                 // 文案走 providerApiLabel（用户 09-23 批注：provider 编辑页的协议文案与
                 // 添加面板对齐）——不再显示 openai-completions 这种原始串
-                options: [{ value: '', label: t('prov.followCatalog') }].concat(
-                  routeApis.map(function (option: string) {
-                    return { value: option, label: providerApiLabel(option) }
-                  }),
-                ),
+                options: routeOptions,
                 onToggle: function () { setApiSelOpenId(apiSelOpenId === account.id ? null : account.id) },
                 onPick: function (value: string) {
                   setApiSelOpenId(null)
