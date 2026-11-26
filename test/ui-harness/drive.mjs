@@ -446,8 +446,8 @@ try {
   await cdp.eval(`document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))`)
   await sleep(200)
   console.log('  协议下拉:', JSON.stringify(selProbe), JSON.stringify(selMenu))
-  // 首项是「默认（跟随目录）」：不写 api 键，由目录模型自己的协议决定（11-25 起与添加面板同文案）
-  if (selProbe.found !== true || selMenu.open !== true || selMenu.firstOption !== '默认（跟随目录）' || selMenu.firstAlign !== 'left' || selMenu.onCount !== 1) {
+  // 首项是「默认（跟随模型）」：不写 api 键，由目录模型自己的协议决定（11-25 起与添加面板同文案）
+  if (selProbe.found !== true || selMenu.open !== true || selMenu.firstOption !== '默认（跟随模型）' || selMenu.firstAlign !== 'left' || selMenu.onCount !== 1) {
     throw new Error('协议自绘下拉不对：' + JSON.stringify({ selProbe: selProbe, selMenu: selMenu }))
   }
   if (selMenu.leftDelta > 0.6 || selMenu.rightDelta > 0.6 || selMenu.openShadow !== 'none') {

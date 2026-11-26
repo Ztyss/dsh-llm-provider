@@ -2,7 +2,7 @@
 //
 // 背景：宿主解析协议的顺序是 `request.api ?? base?.api ?? routeApi`——路由级 api 是**覆盖**
 // 语义，写一种就把该路由下所有模型重指成那一种。所以：
-//   - 目录内多协议家（opencode-go）必须逐协议列出，且给「默认（跟随目录）」；
+//   - 目录内多协议家（opencode-go）必须逐协议列出，且给「默认（跟随模型）」；
 //   - 目录内单协议家只读「默认」（写唯一协议会绕过目录 provider 复用）；
 //   - 目录外（custom-gateway）只给宿主 supportedProtocols 的 4 种，且**不给默认**
 //     （不写 api 宿主会报 route must name one）。
@@ -148,7 +148,14 @@ const URLROW = `(function(){
     var sp = rows[i].querySelector('span')
     if (sp !== null && sp.textContent === 'API 地址') {
       var input = rows[i].querySelector('input.pv_field')
-      return JSON.stringify({ row: true, isInput: input !== null, value: input === null ? null : input.value, isRo: rows[i].querySelector('span.pv_ro') !== null })
+      var ro = rows[i].querySelector('span.pv_ro')
+      return JSON.stringify({
+        row: true,
+        isInput: input !== null,
+        value: input === null ? null : input.value,
+        isRo: ro !== null,
+        roText: ro === null ? null : ro.textContent,
+      })
     }
   }
   return JSON.stringify({ row: false })
@@ -203,7 +210,7 @@ await openAddPanel()
 await pickPreset('OpenCode Go')
 let p = await proto()
 check('协议行是可点的下拉（不再只读）', p.row === true && p.isSelect === true && p.isReadonly === false, p)
-check('默认显示「默认（跟随目录）」', p.triggerText === '默认（跟随目录）', p)
+check('默认显示「默认（跟随模型）」', p.triggerText === '默认（跟随模型）', p)
 let u = await urlRow()
 check('地址是可编辑 input（全放开）', u.isInput === true && u.isRo === false, u)
 check('默认态地址为空（不写 baseURL）', u.value === '', u)
@@ -247,7 +254,7 @@ await openProtocolMenu()
 p = await proto()
 check('菜单已展开', p.menuOpen === true, p)
 check('共 5 项（默认 + 4 种）', p.options.length === 5, p.options)
-check('第 1 项是「默认（跟随目录）」', p.options[0] === '默认（跟随目录）', p.options)
+check('第 1 项是「默认（跟随模型）」', p.options[0] === '默认（跟随模型）', p.options)
 check('含 OpenAI Responses', p.options.some((t) => t.indexOf('OpenAI Responses') !== -1), p.options)
 check('含 Google Generative AI', p.options.some((t) => t.indexOf('Google Generative AI') !== -1), p.options)
 await shot('protocol-menu.png')
@@ -262,18 +269,21 @@ await shot('protocol-responses.png')
 
 console.log('== S3 选回「默认」→ 地址清空（跟随目录）')
 await openProtocolMenu()
-await pickProtocol('默认（跟随目录）')
+await pickProtocol('默认（跟随模型）')
 u = await urlRow()
 check('地址清空', u.value === '', u)
 p = await proto()
-check('协议显示「默认（跟随目录）」', p.triggerText === '默认（跟随目录）', p)
+check('协议显示「默认（跟随模型）」', p.triggerText === '默认（跟随模型）', p)
 
 console.log('== S4 单协议家（deepseek）→ 只读显示唯一协议，不给「默认」')
 await pickPreset('DeepSeek')
 p = await proto()
 check('协议是只读文案', p.isReadonly === true && p.isSelect === false, p)
-// 「默认（跟随目录）」对单协议家是误导项（只有一种可选），直接显示那种协议（用户 11-26 批注）
+// 「默认（跟随模型）」对单协议家是误导项（只有一种可选），直接显示那种协议（用户 11-26 批注）
 check('只读文案是 OpenAI Completions', p.roText === 'OpenAI Completions', p)
+// 地址也一样：协议只读时地址由目录决定，显示实际端点、框线与协议同款（不自填）
+u = await urlRow()
+check('地址只读显示实际端点', u.isInput === false && u.isRo === true && u.roText === 'https://api.deepseek.com/v1', u)
 
 console.log('== S5 目录外（custom-gateway）→ 4 项、无「默认」')
 await pickPreset('Custom Gateway')
@@ -282,14 +292,14 @@ check('协议是可点下拉', p.isSelect === true, p)
 await openProtocolMenu()
 p = await proto()
 check('共 4 项（宿主 supportedProtocols）', p.options.length === 4, p.options)
-check('没有「默认（跟随目录）」项', p.options.every((t) => t.indexOf('默认') === -1), p.options)
+check('没有「默认（跟随模型）」项', p.options.every((t) => t.indexOf('默认') === -1), p.options)
 check('含 OpenAI Completions', p.options.some((t) => t.indexOf('OpenAI Completions') !== -1), p.options)
 check('不含 bedrock（宿主路由不了）', p.options.every((t) => t.indexOf('Bedrock') === -1), p.options)
 await shot('protocol-custom.png')
 
 console.log('== S6 旧宿主（/provider/presets 不带 apiGroups）→ 不得退化成固定 4 种')
 // 用户 11-25 报「添加时协议始终四个」：宿主未重载时接口没带 apiGroups，
-// 客户端必须收敛成「默认（跟随目录）」并给出原因，绝不猜成 4 种。
+// 客户端必须收敛成「默认（跟随模型）」并给出原因，绝不猜成 4 种。
 await cdp.send('Page.navigate', { url: 'file:///' + join(here, 'harness.html').replace(/\\/g, '/') + '?addable=1&noApiGroups=1' })
 await sleep(1200)
 if (await cdp.eval('window.__ready === true') !== true) throw new Error('harness not ready (noApiGroups)')
@@ -297,7 +307,7 @@ await openAddPanel()
 await pickPreset('OpenCode Go')
 p = await proto()
 check('协议退化为只读（不是 4 项下拉）', p.isReadonly === true && p.isSelect === false, p)
-check('只读文案仍是「默认（跟随目录）」', p.roText === '默认（跟随目录）', p)
+check('只读文案仍是「默认（跟随模型）」', p.roText === '默认（跟随模型）', p)
 const pendingTitle = await cdp.eval(`(function(){
   var pi = ${PANEL}; if (pi < 0) return null
   var rows = document.querySelectorAll('.pv_pc')[pi].querySelectorAll('.pv_line.pv_row')
