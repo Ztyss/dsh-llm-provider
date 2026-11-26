@@ -207,8 +207,39 @@ function numericField(text: string): number | undefined | 'invalid' {
  * 输入方式，宁可不写（不写 = 沿用目录里那份），也不要写错让整条路由挂掉。
  * @param rows - 编辑器里的行（只取勾选的）。
  */
-export function modelListPayload(rows: readonly ModelEditorRow[]): unknown[] {
-  var out: unknown[] = []
+/**
+ * 这些模型 id 里哪些**不在宿主内置 pi-ai 目录**中。
+ *
+ * 宿主（DSH 内置 pi-ai，官方 `llm-pi-ai` 保存校验时用它）与插件的桥接副本可能差几个
+ * 版本，候选里会出现宿主不认识的 id——存进去时宿主直接拒绝（"needs an api; the
+ * installed catalog does not describe it"）。这里提前挑出来，界面给「未收录、不可用」
+ * 的提示（用户 11-26 决定：只说不收录不可用，不推荐替代 id——那不是同一个模型）。
+ *
+ * 目录里完全没有这家（目录外路由 / 手写 provider）时返回空数组：那种路由的模型本就
+ * 不在目录里，不该被拦。
+ * @param providerId - 路由 id。
+ * @param modelIds - 要保存的模型 id。
+ * @param hostCatalog - 宿主目录（provider → id[]）；undefined 表示没拿到，跳过校验。
+ * @returns 宿主目录里查不到的那些 id（顺序同入参）。
+ */
+export function modelsNotInHostCatalog(
+  providerId: string,
+  modelIds: readonly string[],
+  hostCatalog: Record<string, string[]> | undefined,
+): string[] {
+  if (hostCatalog === undefined || hostCatalog === null) return []
+  const known = hostCatalog[providerId]
+  if (!Array.isArray(known)) return []
+  const set = new Set(known)
+  const out: string[] = []
+  for (const id of modelIds) {
+    if (typeof id !== 'string' || id === '') continue
+    if (!set.has(id)) out.push(id)
+  }
+  return out
+}
+
+export function modelListPayload(rows: readonly ModelEditorRow[]): unknown[] {  var out: unknown[] = []
   for (var i = 0; i < rows.length; i += 1) {
     var row = rows[i]
     if (!row.served) continue

@@ -106,6 +106,19 @@ export function detailKeyOf(provider: string, id: string): string {
 }
 
 /**
+ * 宿主内置 pi-ai 目录的模型 id 集（`/provider/models` 附带）：provider → id[]。
+ *
+ * 官方 `llm-pi-ai` 保存校验用的是宿主那份 pi-ai，可能与插件的桥接副本差几个版本；
+ * 界面上的候选来自桥接目录，宿主不认识的 id 存不进去。undefined = 没拿到（跳过校验）。
+ */
+var hostCatalogCache: Record<string, string[]> | undefined
+
+/** 最近一次 `/provider/models` 带回的宿主目录。 */
+export function hostCatalogOf(): Record<string, string[]> | undefined {
+  return hostCatalogCache
+}
+
+/**
  * 模型详情（生效 pi-ai 包的全量元数据 + 路由声明补齐），建两套索引：
  *   - `provider/id`：首选——同一个 id 在不同 provider 下能力可能不同（issue #5 的索引口径）；
  *   - 裸 `id`：兜底——老版本宿主不下发 provider 字段时还能查到，先到先得。
@@ -114,6 +127,10 @@ export function loadModelDetailMap(): Promise<Record<string, ModelDetail>> {
   return getJson('/provider/models').then(function (payload) {
     var map: Record<string, ModelDetail> = {}
     if (payload === null || payload === undefined || !Array.isArray(payload.models)) return map
+    // 宿主内置 pi-ai 的目录（provider → id[]）：保存前校验用（老宿主不带这个字段）
+    hostCatalogCache = payload.hostCatalog !== null && payload.hostCatalog !== undefined && typeof payload.hostCatalog === 'object'
+      ? payload.hostCatalog
+      : undefined
     for (var i = 0; i < payload.models.length; i += 1) {
       var detail = payload.models[i]
       if (detail === null || typeof detail !== 'object') continue

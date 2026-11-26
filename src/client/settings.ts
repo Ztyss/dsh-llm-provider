@@ -25,11 +25,12 @@ import {
   withKeys,
   catalogCandidatesOf,
   pruneDeclaredDetails,
+  hostCatalogOf,
 } from './data.js'
 import { balanceTotalOf, dotClass, formatContext, fuzzyMatch, headlineChips, linkTextOf, relativeTime, resetCountdownText, shortName, toneColor, worstPercent } from './format.js'
 import { caretSvg, checkSvg } from './icons.js'
 import { t, tf } from './i18n.js'
-import { addModelRow, buildModelEditor, modelListPayload, patchModelRow, validateModelRows } from './model-editor.js'
+import { addModelRow, buildModelEditor, modelListPayload, modelsNotInHostCatalog, patchModelRow, validateModelRows } from './model-editor.js'
 import type { ModelEditorRow, ModelEditorState } from './model-editor.js'
 import { PROVIDER_API_OPTIONS, apiChoiceOf, baseURLForApi, isProviderEditDirty, needsExplicitApi, providerApiLabel, providerEditForm, providerEditSaveOps, validateProviderEdit } from './provider-edit.js'
 import type { ProviderEditForm } from './provider-edit.js'
@@ -2248,6 +2249,17 @@ function ModelListEditor(props: {
   }
 
   function submit(models: DeclaredModel[], done: string) {
+    // 宿主内置 pi-ai 不认识的 id 存不进去（官方 llm-pi-ai 的目录解析会直接拒绝），
+    // 先拦下并只说明「未收录、不可用」——不推荐替代 id（那不是同一个模型，用户 11-26 批注）。
+    var unknownModels = modelsNotInHostCatalog(
+      account.id,
+      models.map(function (m: DeclaredModel) { return m.id }),
+      hostCatalogOf(),
+    )
+    if (unknownModels.length > 0) {
+      setError(tf('prov.modelNotInHost', { ids: unknownModels.join('、') }))
+      return
+    }
     setBusy(true)
     setError(null)
     postJson('/provider/set-models', { providerId: account.id, models: models })

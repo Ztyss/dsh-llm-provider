@@ -432,8 +432,18 @@ function pluginDependencyRoot(): string {
  * 必须跟真正被加载的那份对上。没跑过 loadBridge 的场合退回静态推断。
  */
 let activeRoot: string | undefined
-export function activePiAiRoot(): string | undefined {
-  if (activeRoot !== undefined) return activeRoot
+/**
+ * 宿主自己那份 pi-ai 包目录（DSH 内置、官方 `llm-pi-ai` 校验时用的就是它）。
+ *
+ * {@link activePiAiRoot} 可能指向桥接副本里更新版本——那份只用于展示与适配器桥接；
+ * 真正决定「某个模型 id 能不能存进配置」的是宿主这份。两者版本不一致时，
+ * 界面上必须能区分出来（用户 11-26 报：选得到 gemini-4-argon，保存却被宿主拒绝）。
+ * @returns 宿主 pi-ai 包根目录；定位不到返回 undefined（此时跳过校验，不误伤）。
+ */
+export function hostPiAiRoot(): string | undefined {
+  return dshPiAiRoot(findSourceBundle())
+}
+export function activePiAiRoot(): string | undefined {  if (activeRoot !== undefined) return activeRoot
   // 开关拨 ON 时，自有版本（安全区里最新的那份）优先于一切内置档
   if (readPiAiPreference(readStatus()) === 'latest') {
     const safe = safeInstalledVersions()

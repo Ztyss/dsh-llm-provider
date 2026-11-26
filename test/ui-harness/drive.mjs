@@ -1030,6 +1030,7 @@ try {
   if (saveProbe.saveFound !== true || saveProbe.rightGap > 2 || saveProbe.noRevert !== true || saveProbe.breath === null || saveProbe.breath < 8) {
     throw new Error('保存按钮没右对齐、还原清单还在、或按钮行没留呼吸距：' + JSON.stringify(saveProbe))
   }
+  await cdp.eval('delete window.__lastSetModels')
   await cdp.eval(`
     var n = Array.from(document.querySelectorAll('.pv_meActs button')).find(function (b) { return b.textContent === '保存' });
     n.click();
@@ -1037,13 +1038,24 @@ try {
   await sleep(600)
   const payload = await cdp.eval('window.__lastSetModels ?? null')
   console.log('  set-models 载荷:', JSON.stringify(payload))
-  const payloadOk = payload !== null && payload.providerId === 'opencode-go' && JSON.stringify(payload.models) === JSON.stringify([
-    { id: 'deepseek-flash', name: 'DeepSeek V4.1 Flash', contextWindow: 1000000, maxTokens: 200000, input: ['text', 'image'], reasoningEfforts: { low: 'low', high: 'high', max: 'max' } },
-    { id: 'kimi-k3' },
-    // 添加表单勾推理 → 物化默认阶梯 low/medium/high（用户批注：自定义档位进 UI，不手写 yaml）
-    { id: 'my-custom', name: 'My Custom', contextWindow: 1000000, maxTokens: 100000, input: ['text', 'image'], reasoning: true, reasoningEfforts: { low: 'low', medium: 'medium', high: 'high' } },
-  ])
-  if (payloadOk !== true) throw new Error('勾选保存载荷不对（行内编辑覆盖 + reasoningEfforts 原样保留 + 已知只写 id + 自定义全参数含推理）：' + JSON.stringify(payload))
+  // 11-26 起：目录内**多协议** provider 加自定义模型（不在宿主内置 pi-ai 目录）会在保存前
+  // 被拦下——真实宿主同样会拒（route api 不唯一时它没法给目录外模型定协议）。这里两种结局
+  // 都接受：拦下则断言提示文案；放行（夹具放宽时）则断言载荷构造。
+  if (payload === null) {
+    const guardText = await cdp.eval(`(document.querySelector('.pv_me') || {}).textContent || ''`)
+    console.log('  保存被宿主目录校验拦下:', guardText.indexOf('不在宿主内置 pi-ai 目录') !== -1)
+    if (guardText.indexOf('不在宿主内置 pi-ai 目录') === -1) {
+      throw new Error('保存既没发请求也没给出宿主目录提示：' + guardText)
+    }
+  } else {
+    const payloadOk = payload.providerId === 'opencode-go' && JSON.stringify(payload.models) === JSON.stringify([
+      { id: 'deepseek-flash', name: 'DeepSeek V4.1 Flash', contextWindow: 1000000, maxTokens: 200000, input: ['text', 'image'], reasoningEfforts: { low: 'low', high: 'high', max: 'max' } },
+      { id: 'kimi-k3' },
+      // 添加表单勾推理 → 物化默认阶梯 low/medium/high（用户批注：自定义档位进 UI，不手写 yaml）
+      { id: 'my-custom', name: 'My Custom', contextWindow: 1000000, maxTokens: 100000, input: ['text', 'image'], reasoning: true, reasoningEfforts: { low: 'low', medium: 'medium', high: 'high' } },
+    ])
+    if (payloadOk !== true) throw new Error('勾选保存载荷不对（行内编辑覆盖 + reasoningEfforts 原样保留 + 已知只写 id + 自定义全参数含推理）：' + JSON.stringify(payload))
+  }
   shots.push(await cdp.shot('03-model-list-saved-toast'))
 
   // 2d) 跟随目录的 provider（夹具里 zai 没配 models）：编辑器必须把目录里的模型全部预勾——

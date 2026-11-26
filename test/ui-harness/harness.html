@@ -86,6 +86,22 @@
       contextWindow: 1000000, maxTokens: 131072, vision: false, video: false, reasoning: true,
       thinkingLevels: [], source: 'pi-ai' },
   ]
+  // 宿主内置 pi-ai 目录（provider → id[]）：默认从 MODELS 按 provider 分组；
+  // ?hostMissing=1 时把 opencode-go 的 deepseek-flash 从宿主目录里删掉，模拟
+  // 「桥接目录比宿主新」的版本差（用户 11-26 报的 gemini-4-argon 场景）。
+  function HOST_CATALOG() {
+    var out = {}
+    for (var hi = 0; hi < MODELS.length; hi += 1) {
+      var hd = MODELS[hi]
+      if (hd === null || typeof hd !== 'object' || typeof hd.provider !== 'string') continue
+      if (out[hd.provider] === undefined) out[hd.provider] = []
+      out[hd.provider].push(hd.id)
+    }
+    if (/[?&]hostMissing=1/.test(String(location.search)) && out['opencode-go'] !== undefined) {
+      out['opencode-go'] = out['opencode-go'].filter(function (id) { return id !== 'deepseek-flash' })
+    }
+    return out
+  }
   var STATUS = {
     bridge: { active: true, piAiVersion: '0.85.1', source: 'dsh' },
     piAi: { preference: 'dsh', safeVersions: [], needsRestart: false },
@@ -283,7 +299,7 @@
     var body = options && options.body ? JSON.parse(options.body) : undefined
     if (path.indexOf('/provider/status') === 0) return delayed(STATUS, statusDelayMs)
     if (path.indexOf('/plan/status') === 0) return delayed(PLAN, planDelayMs)
-    if (path.indexOf('/provider/models') === 0) return reply({ models: MODELS, fetchedAt: new Date().toISOString() })
+    if (path.indexOf('/provider/models') === 0) return reply({ models: MODELS, fetchedAt: new Date().toISOString(), hostCatalog: HOST_CATALOG() })
     if (path.indexOf('/provider/presets') === 0) return reply(PRESETS)
     if (path.indexOf('/api/session/modelCatalog') === 0) return reply({ result: { ok: true, value: CATALOG } })
     if (path.indexOf('/provider/set-models') === 0) {
