@@ -410,6 +410,9 @@ var css =
   'color:var(--dsw-alias-label-tertiary)}' +
   '.pv_capIcons{display:inline-flex;gap:6px;font-size:12px;line-height:16px}' +
   '.pv_capMini{font-size:11px;line-height:16px;padding:0 7px;border-radius:999px;white-space:nowrap}' +
+  // 「DSH 未收录」：宿主内置 pi-ai 目录里没有这个 id（预警色，与能力徽章同尺寸）
+  '.pv_hostMiss{background:var(--dsw-alias-state-warning-bg,rgba(250,176,5,.14));' +
+  'color:var(--dsw-alias-state-warning-primary,#b7791f)}' +
   // 「模型（N）」标题：字重与表单标签一致（不加粗），别在框里显得像另一种字体
   '.pv_mHead{display:flex;align-items:center;gap:6px;flex:1;min-width:0;font:inherit;font-size:13px;font-weight:normal;' +
   'line-height:18px;padding:0;border:0;background:0 0;cursor:pointer;color:var(--dsw-alias-label-primary);text-align:left}' +

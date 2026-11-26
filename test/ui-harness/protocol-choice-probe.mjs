@@ -586,7 +586,7 @@ const widthCase = JSON.parse(await cdp.eval(`(function(){
 check('添加面板与卡片同宽', widthCase.found === true && Math.abs(widthCase.panelWidth - widthCase.cardWidth) <= 1, widthCase)
 check('两者左缘对齐', widthCase.found === true && Math.abs(widthCase.panelLeft - widthCase.cardLeft) <= 1, widthCase)
 
-console.log('== S13 保存前校验：模型不在宿主内置 pi-ai 目录 → 拦下并说明（用户 11-26 批注）')
+console.log('== S13 保存前校验：模型不在 DSH 内置 pi-ai 目录中 → 拦下并说明（用户 11-26 批注）')
 // 夹具 ?hostMissing=1 把 opencode-go 的 deepseek-flash 从宿主目录里删掉（模拟版本差）。
 // 勾一个别的模型制造改动后保存：payload 里含 deepseek-flash → 必须被拦，且不发 set-models。
 await cdp.send('Page.navigate', { url: 'file:///' + join(here, 'harness.html').replace(/\\/g, '/') + '?hostMissing=1' })
@@ -608,6 +608,16 @@ for (let i = 0; i < 20; i += 1) {
 }
 if (await cdp.eval('document.querySelectorAll(".pv_meRow").length > 0') !== true) throw new Error('模型编辑器没出来')
 await sleep(300)
+// 候选行上要有「DSH 未收录」标注（用户 11-26 批注），不用等保存才发现被拒
+const missBadge = await cdp.eval(`(function(){
+  var rows = Array.from(document.querySelectorAll('.pv_meRow'))
+  for (var i = 0; i < rows.length; i += 1) {
+    var id = (rows[i].querySelector('.pv_mId') || {}).textContent
+    if (id === 'deepseek-flash') return rows[i].querySelector('.pv_hostMiss') !== null
+  }
+  return null
+})()`)
+check('候选项标出「DSH 未收录」', missBadge === true, { missBadge })
 await cdp.eval(`(function(){
   var rows = Array.from(document.querySelectorAll('.pv_meRow'))
   for (var i = 0; i < rows.length; i += 1) {
@@ -636,7 +646,7 @@ const hostGuard = JSON.parse(await cdp.eval(`(function(){
     setModels: window.__lastSetModels === undefined ? null : window.__lastSetModels,
   })
 })()`))
-check('拦下并说明「不在宿主内置 pi-ai 目录」', hostGuard.text.indexOf('不在宿主内置 pi-ai 目录') !== -1, hostGuard)
+check('拦下并说明「不在 DSH 内置 pi-ai 目录中」', hostGuard.text.indexOf('不在 DSH 内置 pi-ai 目录中') !== -1, hostGuard)
 check('提示里不推荐替代 id', hostGuard.text.indexOf('当前可用') === -1, hostGuard)
 check('没有发出 set-models 请求', hostGuard.setModels === null, hostGuard === null ? {} : { setModels: hostGuard.setModels })
 await shot('host-catalog-guard.png')

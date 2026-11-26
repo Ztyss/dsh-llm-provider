@@ -1395,6 +1395,19 @@ function modelEditRow(
         },
         row.id,
       ),
+      // 宿主内置 pi-ai 目录里没有这个 id：候选上直接标出来（用户 11-26 批注），
+      // 免得勾选保存后才发现被官方校验拒
+      row.hostMissing === true
+        ? react.createElement(
+            'span',
+            {
+              key: 'hostMissing',
+              className: 'pv_capMini pv_hostMiss',
+              title: t('prov.hostNotListedTip'),
+            },
+            t('prov.hostNotListed'),
+          )
+        : null,
     ),
     react.createElement('span', { className: 'pv_mCaps' }, caps),
     // 上下文 / 最大输出统一只读展示：目录条目显示元数据值，自定义条目显示添加/行内编辑后的值
@@ -1794,9 +1807,11 @@ export function buildEditRows(
   account: PlanAccount,
   catalog: CatalogModel[],
   details: Record<string, ModelDetail> | undefined | null,
+  hostCatalog?: Record<string, string[]> | undefined,
 ): ModelEditRow[] {
   var declared = Array.isArray(account.models) ? account.models : []
   var followingCatalog = declared.length === 0
+  var hostIds = hostCatalog !== undefined && hostCatalog !== null ? hostCatalog[account.id] : undefined
   var rows: ModelEditRow[] = []
   var seen: AnyRecord = {}
   function add(id: string, name: string, detail: ModelDetail | undefined, entry: DeclaredModel | undefined, inCatalog: boolean) {
@@ -1806,6 +1821,8 @@ export function buildEditRows(
     rows.push({
       id: id,
       name: name,
+      // 宿主目录里查不到这个 id：界面上标「DSH 未收录」（保存会被官方校验拒）
+      hostMissing: Array.isArray(hostIds) && hostIds.indexOf(id) === -1,
       // 勾选 = 当前真正生效的模型：
       //   声明过的条目（第一来源）恒勾；
       //   配了 models（自定义清单）→ 其余行只勾声明过的；
@@ -2025,7 +2042,7 @@ function ModelListEditor(props: {
   var draftState = react.useState(null)
   var draft = draftState[0] as ModelEditRow[] | null
   var setDraft = draftState[1] as (next: ModelEditRow[]) => void
-  var rows = draft === null ? buildEditRows(account, props.catalog, props.details) : draft
+  var rows = draft === null ? buildEditRows(account, props.catalog, props.details, hostCatalogOf()) : draft
   var busyState = react.useState(false)
   var busy = busyState[0] as boolean
   var setBusy = busyState[1] as (next: boolean) => void

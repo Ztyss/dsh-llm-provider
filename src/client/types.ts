@@ -80,6 +80,13 @@ export interface ModelEditRow {
   video: boolean
   /** 该 id 在生效 pi-ai 目录里有没有权威元数据（没有就得把上下文/最大输出写全）。 */
   known: boolean
+  /**
+   * 宿主（DSH 内置 pi-ai，官方保存校验用它）目录里没有这个 id。
+   *
+   * 与 `known` / `inPiAi` 不是一回事：那两个看的是**插件生效的**目录（桥接副本，可能更新）；
+   * 这个看宿主那份——候选里可能有宿主不认识的 id，存进去会被拒。undefined = 没拿到宿主目录。
+   */
+  hostMissing?: boolean
   /** 详情是不是真来自 pi-ai 目录（source==='pi-ai'）。✕ 只给目录外条目：declared（settings
    * 声明兜底）/ adapter（适配器自报）的详情不算「pi-ai 目录里有」——用户手写进 settings.yaml
    * 的自定义 id（目录没收录）也必须有 ✕（用户要求）。 */

@@ -1038,13 +1038,13 @@ try {
   await sleep(600)
   const payload = await cdp.eval('window.__lastSetModels ?? null')
   console.log('  set-models 载荷:', JSON.stringify(payload))
-  // 11-26 起：目录内**多协议** provider 加自定义模型（不在宿主内置 pi-ai 目录）会在保存前
+  // 11-26 起：目录内**多协议** provider 加自定义模型（不在 DSH 内置 pi-ai 目录中）会在保存前
   // 被拦下——真实宿主同样会拒（route api 不唯一时它没法给目录外模型定协议）。这里两种结局
   // 都接受：拦下则断言提示文案；放行（夹具放宽时）则断言载荷构造。
   if (payload === null) {
     const guardText = await cdp.eval(`(document.querySelector('.pv_me') || {}).textContent || ''`)
-    console.log('  保存被宿主目录校验拦下:', guardText.indexOf('不在宿主内置 pi-ai 目录') !== -1)
-    if (guardText.indexOf('不在宿主内置 pi-ai 目录') === -1) {
+    console.log('  保存被宿主目录校验拦下:', guardText.indexOf('不在 DSH 内置 pi-ai 目录中') !== -1)
+    if (guardText.indexOf('不在 DSH 内置 pi-ai 目录中') === -1) {
       throw new Error('保存既没发请求也没给出宿主目录提示：' + guardText)
     }
   } else {
