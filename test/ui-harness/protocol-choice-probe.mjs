@@ -373,8 +373,61 @@ check('title 保留完整地址', longCase.title === 'https://token-plan.maas.qw
 check('文本不换行（nowrap）', longCase.whiteSpace === 'nowrap', longCase)
 // 用户 11-26 再批注：进一步缩小地址框，但「查询配置」按钮位置不许动（仍贴行尾）
 check('地址框宽度固定 240（不占满整行）', longCase.urlWidth === 240, longCase)
-check('查询配置按钮仍贴行右端（位置没动）', longCase.btnRightGap !== null && Math.abs(longCase.btnRightGap) <= 2, longCase)
+// 值列统一 240 后按钮紧跟地址框（不再贴行尾）；「与发现模型左对齐」见 S8
+check('查询配置紧跟地址框', longCase.btnToUrlGap !== null && Math.abs(longCase.btnToUrlGap) <= 12, longCase)
 await shot('protocol-long-url.png')
+
+console.log('== S8 行内对齐：密钥/地址/协议值框同宽，查询配置与发现模型左对齐（用户 11-26 批注）')
+await cdp.send('Page.navigate', { url: 'file:///' + join(here, 'harness.html').replace(/\\/g, '/') + '?addable=1' })
+await sleep(1200)
+if (await cdp.eval('window.__ready === true') !== true) throw new Error('harness not ready (align)')
+await openAddPanel()
+await pickPreset('Z.ai Coding (CN)')
+const alignCase = JSON.parse(await cdp.eval(`(function(){
+  var pi = ${PANEL}; if (pi < 0) return JSON.stringify({ panel: false })
+  var panel = document.querySelectorAll('.pv_pc')[pi]
+  var rows = panel.querySelectorAll('.pv_line.pv_row')
+  function rowOf(label) {
+    for (var i = 0; i < rows.length; i += 1) {
+      var sp = rows[i].querySelector('span')
+      if (sp !== null && sp.textContent === label) return rows[i]
+    }
+    return null
+  }
+  function btnOf(row, text) {
+    if (row === null) return null
+    var bs = row.querySelectorAll('button')
+    for (var j = 0; j < bs.length; j += 1) if (bs[j].textContent === text) return bs[j]
+    return null
+  }
+  var keyInput = panel.querySelector('input[type=password]')
+  var urlRow = rowOf('API 地址'), protoRow = rowOf('协议')
+  var urlRo = urlRow === null ? null : urlRow.querySelector('span.pv_ro')
+  var protoRo = protoRow === null ? null : protoRow.querySelector('span.pv_ro')
+  var discover = btnOf(rowOf('API 密钥'), '发现模型')
+  var query = btnOf(urlRow, '查询配置')
+  var link = panel.querySelector('a.pv_pcLink')
+  if (keyInput === null || urlRo === null || protoRo === null || discover === null || query === null) {
+    return JSON.stringify({ found: false })
+  }
+  var kr = keyInput.getBoundingClientRect(), ur = urlRo.getBoundingClientRect(), pr = protoRo.getBoundingClientRect()
+  var dr = discover.getBoundingClientRect(), qr = query.getBoundingClientRect()
+  return JSON.stringify({
+    found: true,
+    keyWidth: Math.round(kr.width),
+    urlWidth: Math.round(ur.width),
+    protoWidth: Math.round(pr.width),
+    protoRightDelta: Math.round(Math.abs(pr.right - ur.right)),
+    keyRightDelta: Math.round(Math.abs(kr.right - ur.right)),
+    btnLeftDelta: Math.round(Math.abs(qr.left - dr.left)),
+    hasLink: link !== null,
+  })
+})()`))
+check('夹具覆盖了「获取密钥」链接', alignCase.hasLink === true, alignCase)
+check('密钥框与地址框同宽', alignCase.keyWidth === alignCase.urlWidth, alignCase)
+check('协议框与地址框同宽且右端对齐', alignCase.protoWidth === alignCase.urlWidth && alignCase.protoRightDelta <= 1, alignCase)
+check('查询配置与发现模型左对齐', alignCase.btnLeftDelta <= 1, alignCase)
+await shot('row-align.png')
 
 const failed = checks.filter((c) => c.ok !== true)
 console.log((failed.length === 0 ? 'PASS' : 'FAIL') + ': ' + (checks.length - failed.length) + '/' + checks.length + ' 项通过'
