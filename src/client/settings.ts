@@ -1155,6 +1155,11 @@ function AddProviderPanel(props: AddProviderPanelProps) {
             setQueryCookieOpen(true)
           },
         }, t('prov.queryConfig')),
+        // 密钥行末尾有「获取密钥」链接（固定 80px）：地址行补同宽空位，两行的值列才会
+        // 同宽、两个按钮才会同列（用户 11-26 批注：qwen 的「发现模型」被压成两行）
+        form.websiteUrl === undefined
+          ? null
+          : react.createElement('span', { key: 'keyLinkSpacer', style: { flex: '0 0 80px', width: '80px' } }),
       ),
       react.createElement(
         'div',
