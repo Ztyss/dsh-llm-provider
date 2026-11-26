@@ -978,7 +978,7 @@ function AddProviderPanel(props: AddProviderPanelProps) {
   // 出现，span 压根聚焦不了，点击就是「无法编辑」（用户 09-23 批注）——比压 outline 根治，
   // 宿主规则特异性更高，outline:0 未必压得住。
   function roField(text: string) {
-    return react.createElement('span', { className: 'pv_field pv_ro pv_fit240' }, text)
+    return react.createElement('span', { className: 'pv_field pv_ro pv_fitCell' }, text)
   }
   var pickItems = []
   for (var pk = 0; pk < presets.length; pk += 1) {
@@ -1085,7 +1085,7 @@ function AddProviderPanel(props: AddProviderPanelProps) {
         fieldEditable !== true
           ? roField('')
           : react.createElement('input', {
-              className: 'pv_field pv_key pv_fit240',
+              className: 'pv_field pv_key pv_fitCell',
               type: 'password',
               // 不放 sk-… 占位：自定义网关的密钥格式不一定是 sk 开头，别误导（用户要求）
               value: form.key,
@@ -1175,7 +1175,7 @@ function AddProviderPanel(props: AddProviderPanelProps) {
             return choice.pending === true
               ? react.createElement(
                   'span',
-                  { className: 'pv_field pv_ro pv_fit240', title: t('prov.protocolPending') },
+                  { className: 'pv_field pv_ro pv_fitCell', title: t('prov.protocolPending') },
                   readonlyText,
                 )
               : roField(readonlyText)
@@ -3739,8 +3739,8 @@ export function ProviderSettingsSection() {
                 { className: 'pv_line pv_row', key: 'api' },
                 react.createElement('span', null, t('prov.protocol')),
                 routeChoice.pending === true
-                  ? react.createElement('span', { className: 'pv_field pv_ro pv_fit240', title: t('prov.protocolPending') }, readonlyProtocol)
-                  : react.createElement('span', { className: 'pv_field pv_ro pv_fit240' }, readonlyProtocol),
+                  ? react.createElement('span', { className: 'pv_field pv_ro pv_fitCell', title: t('prov.protocolPending') }, readonlyProtocol)
+                  : react.createElement('span', { className: 'pv_field pv_ro pv_fitCell' }, readonlyProtocol),
               ),
             )
           } else {
