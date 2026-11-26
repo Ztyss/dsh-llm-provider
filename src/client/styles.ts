@@ -184,6 +184,11 @@ var css =
   //（用户 11-26 批注：进一步缩小地址框，查询配置位置也不要动）
   '.pv_field.pv_urlRo{display:block;width:240px;min-width:0;max-width:100%;justify-self:start;' +
   'box-sizing:border-box;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;line-height:20px}' +
+  // 行内值控件统一 240（border-box）：密钥框、协议只读框、协议下拉——宽度一致后
+  // 紧跟其后的按钮才会左对齐（用户 11-26 批注：查询配置要和发现模型对齐、
+  // 协议框要和 API 地址对齐）
+  '.pv_row .pv_fit240{width:240px;box-sizing:border-box;min-width:0}' +
+  '.pv_row .pv_sel{width:240px;box-sizing:border-box}' +
   // 模型区外框（零纵向内边距：收起态框=头部行本身，「模型（N）」严格竖向居中；
   // 展开态的底部呼吸感由 .pv_mList / .pv_mEditRow / .pv_me 各自补回——
   // 此前 4px 底 padding 在收起态把头部顶高 1.5px，用户批注文字偏上）
