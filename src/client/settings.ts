@@ -1111,16 +1111,29 @@ function AddProviderPanel(props: AddProviderPanelProps) {
         'div',
         { className: 'pv_line pv_row' },
         react.createElement('span', null, t('prov.apiBase')),
-        // 地址一律可填（用户 11-25 决定：协议和地址是配套的，锁死地址就没法给 opencode-go
-        // 这类多端点供应商配第二个协议）。协议选「默认（跟随目录）」时留空 = 不写 baseURL。
-        fieldEditable === true
-          ? react.createElement('input', {
-              className: 'pv_field pv_key',
-              value: form.baseURL,
-              placeholder: form.api === '' ? t('prov.followCatalog') : t('edit.baseUrlPlaceholder'),
-              onChange: function (event: FieldEvent) { patchForm({ baseURL: event.target.value }) },
-            })
-          : roField(form.baseURL),
+        // 单协议家（协议只读）→ 地址由目录决定：只读显示实际端点，框线与协议同款
+        //（用户 11-26 批注：别用「默认」占位，也别让用户以为能自填）。
+        // 多协议 / 目录外仍可手填（选协议会联动填端点）。
+        (function () {
+          if (fieldEditable !== true) return roField(form.baseURL)
+          var addrChoice = apiChoiceOf(pickedPreset)
+          if (addrChoice.mode === 'readonly') {
+            var shownBase = form.baseURL !== ''
+              ? form.baseURL
+              : baseURLForApi(pickedPreset, addrChoice.apis.length === 1 ? addrChoice.apis[0] : '')
+            return react.createElement(
+              'span',
+              { className: 'pv_field pv_ro' },
+              shownBase === '' ? t('prov.followCatalog') : shownBase,
+            )
+          }
+          return react.createElement('input', {
+            className: 'pv_field pv_key',
+            value: form.baseURL,
+            placeholder: t('edit.baseUrlPlaceholder'),
+            onChange: function (event: FieldEvent) { patchForm({ baseURL: event.target.value }) },
+          })
+        })(),
         // 「查询配置」同样从底部按钮行挪到 API 地址旁（用户 09-23 批注）
         react.createElement('button', {
           type: 'button',
@@ -3537,6 +3550,14 @@ export function ProviderSettingsSection() {
       // 告警卡不再自动展开（用户 09-24 批注）：默认恒收起。告警信息在 chips 行里
       // （headlineChips 统一产出），短标签常驻、全文 hover。
       var expanded = isOpen(account.id)
+      // 这条路由对应的预设 + 协议选择形态（地址行与协议行共用）：
+      // 协议只读（目录下单协议 / 数据未就绪）时，地址也由目录决定——只读显示实际端点
+      //（用户 11-26 批注：地址要显示出来、框线和协议一样浅，不许自填）。
+      var cardPreset: ProviderPreset | undefined
+      for (var cp = 0; cp < presets.length; cp += 1) {
+        if (presets[cp].id === account.id) { cardPreset = presets[cp]; break }
+      }
+      var cardChoice = apiChoiceOf(cardPreset)
 
       var chipEls = []
       for (var c = 0; c < chips.length; c += 1) chipEls.push(headlineChip(chips[c], c))
@@ -3623,13 +3644,27 @@ export function ProviderSettingsSection() {
             'div',
             { className: 'pv_line pv_row', key: 'url' },
             react.createElement('span', null, t('prov.apiBase')),
-            react.createElement('input', {
-              className: 'pv_field pv_key',
-              type: 'text',
-              value: editForm.baseURL,
-              placeholder: t('edit.baseUrlPlaceholder'),
-              onChange: function (event: FieldEvent) { setEditField(account.id, 'baseURL', event.target.value) },
-            }),
+            // 协议只读（目录下单协议 / 数据未就绪）→ 地址由目录决定：只读显示实际端点，
+            // 框线与协议同款；多协议/目录外仍可手填（选协议会联动填端点）。
+            (function () {
+              if (cardChoice.mode !== 'readonly') {
+                return react.createElement('input', {
+                  className: 'pv_field pv_key',
+                  type: 'text',
+                  value: editForm.baseURL,
+                  placeholder: t('edit.baseUrlPlaceholder'),
+                  onChange: function (event: FieldEvent) { setEditField(account.id, 'baseURL', event.target.value) },
+                })
+              }
+              var shownBase = editForm.baseURL !== ''
+                ? editForm.baseURL
+                : baseURLForApi(cardPreset, cardChoice.apis.length === 1 ? cardChoice.apis[0] : '')
+              return react.createElement(
+                'span',
+                { className: 'pv_field pv_ro' },
+                shownBase === '' ? t('prov.followCatalog') : shownBase,
+              )
+            })(),
             react.createElement('button', {
               type: 'button',
               className: 'pv_action',
@@ -3677,11 +3712,8 @@ export function ProviderSettingsSection() {
         // 「默认（跟随目录）」= 不写 api 键，由目录模型自己的协议决定（也是清掉老配置的入口：
         // 单协议家在这里保留下拉，正因为老路由可能已经写死了 api，用户要能清掉）。
         (function () {
-          var routePreset: ProviderPreset | undefined
-          for (var rp = 0; rp < presets.length; rp += 1) {
-            if (presets[rp].id === account.id) { routePreset = presets[rp]; break }
-          }
-          var routeChoice = apiChoiceOf(routePreset)
+          var routePreset = cardPreset
+          var routeChoice = cardChoice
           var routeForeign = routePreset === undefined || routePreset.custom === true
           // 单协议家：只读显示那一种协议（「默认（跟随目录）」对它们才是误导项）。
           // 例外：当前值不在目录协议里（手写了特殊协议）时保留下拉，否则用户改不回来。

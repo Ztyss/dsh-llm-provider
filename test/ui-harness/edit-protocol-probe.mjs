@@ -194,7 +194,7 @@ await openMenu()
 s = await state()
 check('菜单已展开', s.menuOpen === true, s)
 check('共 5 项', s.options.length === 5, s.options)
-check('第 1 项是「默认（跟随目录）」', s.options[0] === '默认（跟随目录）', s.options)
+check('第 1 项是「默认（跟随模型）」', s.options[0] === '默认（跟随模型）', s.options)
 check('含 OpenAI Responses', s.options.some((t) => t.indexOf('OpenAI Responses') !== -1), s.options)
 await shot('card-protocol-menu.png')
 
@@ -216,7 +216,7 @@ check('路径带字段名（不整段替换）', ops.every((o) => o.path.length 
 await shot('card-protocol-saved.png')
 
 console.log('== S4 单协议家（zai）卡片 → 协议只读显示唯一协议，不给「默认」')
-// 「默认（跟随目录）」对单协议家是误导项：目录里只有 openai-completions，选它和选协议等价，
+// 「默认（跟随模型）」对单协议家是误导项：目录里只有 openai-completions，选它和选协议等价，
 // 而写死 api 只会丢掉目录 provider 复用（用户 11-26 批注）。
 await cdp.eval(`(function(){
   window.__cardByName = function (name) {
@@ -259,9 +259,25 @@ const zaiProto = JSON.parse(await cdp.eval(`(function(){
 })()`))
 check('zai 协议行只读（没有下拉）', zaiProto.row === true && zaiProto.isReadonly === true && zaiProto.isSelect === false, zaiProto)
 check('zai 只读文案是 OpenAI Completions', zaiProto.roText === 'OpenAI Completions', zaiProto)
+const zaiUrl = JSON.parse(await cdp.eval(`(function(){
+  var card = window.__cardByName('Z.ai Coding (CN)')
+  var body = card.querySelector('.pv_pcBody')
+  var rows = body.querySelectorAll('.pv_line.pv_row')
+  for (var i = 0; i < rows.length; i += 1) {
+    var sp = rows[i].querySelector('span')
+    if (sp !== null && sp.textContent === 'API 地址') {
+      var input = rows[i].querySelector('input.pv_field')
+      var ro = rows[i].querySelector('span.pv_ro')
+      return JSON.stringify({ row: true, isInput: input !== null, isRo: ro !== null, roText: ro === null ? null : ro.textContent })
+    }
+  }
+  return JSON.stringify({ row: false })
+})()`))
+// 协议只读 → 地址也只读显示实际端点（用户 11-26 批注：不要「默认」占位、不许自填）
+check('zai 地址只读显示实际端点', zaiUrl.isInput === false && zaiUrl.isRo === true && zaiUrl.roText === 'https://open.bigmodel.cn/api/coding/paas/v4', zaiUrl)
 await shot('card-single-protocol.png')
 
-console.log('== S5 切「默认（跟随目录）」后保存 = 两条 unset（不再被「每一项都要有值」拦）')
+console.log('== S5 切「默认（跟随模型）」后保存 = 两条 unset（不再被「每一项都要有值」拦）')
 // 用户 11-26 报：opencode-go 改成默认后点保存没反应。根因是 validateProviderEdit 里
 // 09-23 那条 mustKeep（api/baseURL 清空即拦），而「默认」的合法表达正是清空→unset。
 await cdp.eval(`(function(){
@@ -297,7 +313,7 @@ await cdp.eval(`(function(){
     if (sp !== null && sp.textContent === '协议') {
       var opts = rows[i].querySelectorAll('.pv_selMenu .pv_selOption')
       for (var j = 0; j < opts.length; j += 1) {
-        if (opts[j].textContent.indexOf('默认（跟随目录）') !== -1) { opts[j].click(); return 'picked' }
+        if (opts[j].textContent.indexOf('默认（跟随模型）') !== -1) { opts[j].click(); return 'picked' }
       }
       throw new Error('default option not found')
     }
