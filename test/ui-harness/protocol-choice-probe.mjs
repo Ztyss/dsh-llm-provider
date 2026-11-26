@@ -268,11 +268,12 @@ check('地址清空', u.value === '', u)
 p = await proto()
 check('协议显示「默认（跟随目录）」', p.triggerText === '默认（跟随目录）', p)
 
-console.log('== S4 单协议家（deepseek）→ 只读「默认」')
+console.log('== S4 单协议家（deepseek）→ 只读显示唯一协议，不给「默认」')
 await pickPreset('DeepSeek')
 p = await proto()
 check('协议是只读文案', p.isReadonly === true && p.isSelect === false, p)
-check('只读文案是「默认（跟随目录）」', p.roText === '默认（跟随目录）', p)
+// 「默认（跟随目录）」对单协议家是误导项（只有一种可选），直接显示那种协议（用户 11-26 批注）
+check('只读文案是 OpenAI Completions', p.roText === 'OpenAI Completions', p)
 
 console.log('== S5 目录外（custom-gateway）→ 4 项、无「默认」')
 await pickPreset('Custom Gateway')

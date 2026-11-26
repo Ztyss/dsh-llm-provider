@@ -1147,16 +1147,18 @@ function AddProviderPanel(props: AddProviderPanelProps) {
         // 路由级 api 是覆盖语义（宿主 catalog.ts:918），给全局表会让用户把多协议家静默重指成一种。
         (function () {
           var choice = apiChoiceOf(pickedPreset)
-          // 目录内单协议 / 目录数据未就绪：只读「默认（跟随目录）」。
-          // 后者（老宿主没带 apiGroups）绝不能退化成「4 种都行」——那样每家都像支持所有协议。
+          // 单协议家：直接显示那一种协议——「默认（跟随目录）」在这里是误导项（只有一种可选，
+          // 目录里既然只有它，写不写 api 解析结果相同，而写死只会丢掉目录 provider 复用）。
+          // 数据未就绪（老宿主没带 apiGroups）时才退回「默认」并挂 title 说明。
           if (choice.mode === 'readonly') {
+            var readonlyText = choice.apis.length === 1 ? providerApiLabel(choice.apis[0]) : t('prov.followCatalog')
             return choice.pending === true
               ? react.createElement(
                   'span',
                   { className: 'pv_field pv_ro', title: t('prov.protocolPending') },
-                  t('prov.followCatalog'),
+                  readonlyText,
                 )
-              : roField(t('prov.followCatalog'))
+              : roField(readonlyText)
           }
           var options = (choice.allowDefault === true ? [{ value: '', label: t('prov.followCatalog') }] : []).concat(
             choice.apis.map(function (option: string) {
@@ -3681,43 +3683,65 @@ export function ProviderSettingsSection() {
           }
           var routeChoice = apiChoiceOf(routePreset)
           var routeForeign = routePreset === undefined || routePreset.custom === true
-          // 目录外（找不到预设 / custom 入口）→ 宿主那 4 种；
-          // 目录内但目录数据缺失（老宿主没带 apiGroups）→ 只留「默认」，不猜协议。
-          var routeApis = routeChoice.apis.length > 0
-            ? routeChoice.apis
-            : (routeForeign ? PROVIDER_API_OPTIONS.slice() : [])
-          var routeOptions: Array<{ value: string; label: string }> = [{ value: '', label: t('prov.followCatalog') }].concat(
-            routeApis.map(function (option: string) {
-              return { value: option, label: providerApiLabel(option) }
-            }),
-          )
-          // 当前值不在选项里（老配置写了目录外的协议 / 目录数据还没到）：补一条，
-          // 否则下拉触发器只能显示裸 api 串
-          if (editForm.api !== '' && routeApis.indexOf(editForm.api) === -1) {
-            routeOptions.push({ value: editForm.api, label: providerApiLabel(editForm.api) })
-          }
-          bodyRows.push(
-            react.createElement(
-              'div',
-              { className: 'pv_line pv_row', key: 'api' },
-              react.createElement('span', null, t('prov.protocol')),
-              pvSelectView({
-                open: apiSelOpenId === account.id,
-                value: editForm.api,
-                // 文案走 providerApiLabel（用户 09-23 批注：provider 编辑页的协议文案与
-                // 添加面板对齐）——不再显示 openai-completions 这种原始串
-                options: routeOptions,
-                onToggle: function () { setApiSelOpenId(apiSelOpenId === account.id ? null : account.id) },
-                onPick: function (value: string) {
-                  setApiSelOpenId(null)
-                  setEditField(account.id, 'api', value)
-                  // 协议和地址对应变化（用户 11-25 决定）：选协议填该协议的目录端点，
-                  // 选默认清空（空 = 不写 baseURL = 跟随目录）。
-                  setEditField(account.id, 'baseURL', baseURLForApi(routePreset, value))
-                },
+          // 单协议家：只读显示那一种协议（「默认（跟随目录）」对它们才是误导项）。
+          // 例外：当前值不在目录协议里（手写了特殊协议）时保留下拉，否则用户改不回来。
+          var offCatalogApi = editForm.api !== '' && routeChoice.apis.indexOf(editForm.api) === -1
+          if (routeChoice.mode === 'readonly' && offCatalogApi !== true) {
+            var readonlyProtocol = editForm.api !== ''
+              ? providerApiLabel(editForm.api)
+              : (routeChoice.apis.length === 1 ? providerApiLabel(routeChoice.apis[0]) : t('prov.followCatalog'))
+            bodyRows.push(
+              react.createElement(
+                'div',
+                { className: 'pv_line pv_row', key: 'api' },
+                react.createElement('span', null, t('prov.protocol')),
+                routeChoice.pending === true
+                  ? react.createElement('span', { className: 'pv_field pv_ro', title: t('prov.protocolPending') }, readonlyProtocol)
+                  : react.createElement('span', { className: 'pv_field pv_ro' }, readonlyProtocol),
+              ),
+            )
+          } else {
+            // 目录外（找不到预设 / custom 入口）→ 宿主那 4 种；
+            // 目录内但目录数据缺失（老宿主没带 apiGroups）→ 只留当前值，不猜协议。
+            var routeApis = routeChoice.apis.length > 0
+              ? routeChoice.apis
+              : (routeForeign ? PROVIDER_API_OPTIONS.slice() : [])
+            var routeOptions: Array<{ value: string; label: string }> = []
+            // 「默认」只在目录可回退时给：目录外路由不写 api 宿主会报 route must name one
+            if (routeChoice.allowDefault === true) routeOptions.push({ value: '', label: t('prov.followCatalog') })
+            routeOptions = routeOptions.concat(
+              routeApis.map(function (option: string) {
+                return { value: option, label: providerApiLabel(option) }
               }),
-            ),
-          )
+            )
+            // 当前值不在选项里（老配置写了目录外的协议 / 目录数据还没到）：补一条，
+            // 否则下拉触发器只能显示裸 api 串
+            if (editForm.api !== '' && routeApis.indexOf(editForm.api) === -1) {
+              routeOptions.push({ value: editForm.api, label: providerApiLabel(editForm.api) })
+            }
+            bodyRows.push(
+              react.createElement(
+                'div',
+                { className: 'pv_line pv_row', key: 'api' },
+                react.createElement('span', null, t('prov.protocol')),
+                pvSelectView({
+                  open: apiSelOpenId === account.id,
+                  value: editForm.api,
+                  // 文案走 providerApiLabel（用户 09-23 批注：provider 编辑页的协议文案与
+                  // 添加面板对齐）——不再显示 openai-completions 这种原始串
+                  options: routeOptions,
+                  onToggle: function () { setApiSelOpenId(apiSelOpenId === account.id ? null : account.id) },
+                  onPick: function (value: string) {
+                    setApiSelOpenId(null)
+                    setEditField(account.id, 'api', value)
+                    // 协议和地址对应变化（用户 11-25 决定）：选协议填该协议的目录端点，
+                    // 选默认清空（空 = 不写 baseURL = 跟随目录）。
+                    setEditField(account.id, 'baseURL', baseURLForApi(routePreset, value))
+                  },
+                }),
+              ),
+            )
+          }
         })()
         // 凭据名行已删（用户要求）：密钥的写入目标固定是这条路由的 apiKeyEnv，
         // 在「API 密钥」行输入新值即写入该凭据名，界面上不再允许改凭据名本身。
