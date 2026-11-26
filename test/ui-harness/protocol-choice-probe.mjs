@@ -205,6 +205,13 @@ async function shot(name) {
   console.log('  shot → ' + name)
 }
 
+console.log('== S-1 未选供应商 → 协议不显示任何默认文案（用户 11-26 报：没选供应商就冒出「默认（跟随模型）」）')
+await openAddPanel()
+const pUnselected = await proto()
+check('未选供应商时协议是空只读', pUnselected.isReadonly === true && pUnselected.roText === '', pUnselected)
+const uUnselected = await urlRow()
+check('未选供应商时地址是空只读', uUnselected.isRo === true && (uUnselected.roText === '' || uUnselected.roText === null), uUnselected)
+
 console.log('== S0 选中 opencode-go（多协议）')
 await openAddPanel()
 await pickPreset('OpenCode Go')
