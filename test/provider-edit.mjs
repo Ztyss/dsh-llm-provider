@@ -246,8 +246,12 @@ if (!Array.isArray(PROVIDER_API_OPTIONS)) {
   // 传了 original 快照（就地编辑）时：端点/协议/凭据名清空不允许（用户要求：每一项都要有值，
   // 显示名除外——留空沿用路由 ID）。原值本来就为空的字段不受影响（官方默认端点场景）。
   const seededOriginal = { displayName: 'OpenCode Go', api: 'openai-completions', baseURL: 'https://opencode.ai/zen/go/v1', apiKeyEnv: 'OPENCODE_GO_API_KEY' }
-  check('清空已配置端点被拦下（edit.emptyBlocked）', validateProviderEdit({ ...seededOriginal, baseURL: '' }, seededOriginal) === 'edit.emptyBlocked')
-  check('清空已配置协议被拦下', validateProviderEdit({ ...seededOriginal, api: '' }, seededOriginal) === 'edit.emptyBlocked')
+  // 「默认（跟随目录）」= 清空 api/baseURL（保存时写 unset）。09-23 定的「每一项都要有值」
+  // 是给旧编辑面的（那时没有默认项，清空只会写出坏配置）；现在清空是显式意图，不能拦
+  // （用户 11-26 报：opencode-go 切到默认后点保存没反应）。
+  check('清空已配置端点 = 跟随目录（合法）', validateProviderEdit({ ...seededOriginal, baseURL: '' }, seededOriginal) === undefined)
+  check('清空已配置协议 = 跟随目录（合法）', validateProviderEdit({ ...seededOriginal, api: '' }, seededOriginal) === undefined)
+  check('清空凭据名仍被拦下', validateProviderEdit({ ...seededOriginal, apiKeyEnv: '' }, seededOriginal) === 'edit.emptyBlocked')
   check('清空显示名合法（留空沿用路由 ID）', validateProviderEdit({ ...seededOriginal, displayName: '' }, seededOriginal) === undefined)
   check('原值为空的字段保持为空仍合法', validateProviderEdit({ ...good }, { ...good, displayName: 'X' }) === undefined)
 }

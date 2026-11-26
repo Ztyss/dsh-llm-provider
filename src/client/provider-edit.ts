@@ -130,10 +130,10 @@ export function validateProviderEdit(form: ProviderEditForm, original?: Provider
   if (baseURL !== '' && !/^https?:\/\//i.test(baseURL)) return 'edit.badBaseUrl'
   if (apiKeyEnv !== '' && !/^[A-Z0-9_]+$/.test(apiKeyEnv)) return 'edit.badKeyEnv'
   if (original !== undefined && original !== null) {
-    const mustKeep: (keyof ProviderEditForm)[] = ['api', 'baseURL', 'apiKeyEnv']
-    for (const field of mustKeep) {
-      if (String(form[field] ?? '').trim() === '' && String(original[field] ?? '').trim() !== '') return 'edit.emptyBlocked'
-    }
+    // 只有凭据名必须留着：api / baseURL 留空是「默认（跟随目录）」的合法表达，
+    // 保存时写成 unset（09-23 那条「每一项都要有值」在默认项出现后已不成立——
+    // 用户 11-26 报：opencode-go 切默认后点保存没反应，就是它拦的）。
+    if (String(form.apiKeyEnv ?? '').trim() === '' && String(original.apiKeyEnv ?? '').trim() !== '') return 'edit.emptyBlocked'
   }
   return undefined
 }

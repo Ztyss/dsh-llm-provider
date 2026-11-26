@@ -368,7 +368,8 @@ try {
     throw new Error('校验报错没有在服务商页渲染出来：' + JSON.stringify(noteVisible))
   }
 
-  // 清空已配置的端点：同样不允许保存（用户要求：每一项都要有值，显示名除外）
+  // 清空已配置的端点 = 「跟随目录」（11-26 改：默认项出现后清空是显式意图，
+  // 保存必须写成 unset；此前按 09-23 的「每一项都要有值」被拦下）
   await cdp.eval(`
     var el = document.querySelector('.pv_row input[placeholder="留空回到官方默认端点"]')
     el.value = ''
@@ -379,15 +380,22 @@ try {
     var b = Array.from(document.querySelectorAll('.pv_editActs button')).find(function (x) { return x.textContent === '保存修改' })
     b.click()
   `)
-  await sleep(400)
+  await sleep(500)
   const mutCount2 = await cdp.eval('(window.__mutateCalls || []).length')
-  const emptyNote = await cdp.eval(`(document.querySelector('.pv_pageNote') || {}).textContent || ''`)
-  console.log('  清空端点被拦:', JSON.stringify({ mutCount2: mutCount2, emptyNote: emptyNote }))
-  if (mutCount2 !== 1 || emptyNote.indexOf('每一项都要有值') === -1) {
-    throw new Error('清空端点没有被拦下：' + JSON.stringify({ mutCount2: mutCount2, emptyNote: emptyNote }))
+  const clearMut = await cdp.eval('(window.__mutateCalls || [])[(window.__mutateCalls || []).length - 1] || null')
+  const clearOps = clearMut === null ? [] : (clearMut.ops || [])
+  console.log('  清空端点 = 跟随目录:', JSON.stringify({ mutCount2: mutCount2, clearMut: clearMut }))
+  if (mutCount2 !== 2 || clearOps.length !== 1 || clearOps[0].op !== 'unset' || clearOps[0].path[2] !== 'baseURL') {
+    throw new Error('清空端点没有写成 unset（应允许保存 = 跟随目录）：' + JSON.stringify({ mutCount2: mutCount2, clearMut: clearMut }))
   }
 
-  // 取消：草稿丢弃，字段回落
+  // 取消：重新造一份草稿，丢弃后字段回落（上一段保存成功已经清掉了草稿）
+  await cdp.eval(`
+    var el = document.querySelector('.pv_row input[placeholder="opencode-go"]')
+    el.value = '临时草稿'
+    el.dispatchEvent(new Event('change', { bubbles: true }))
+  `)
+  await sleep(250)
   await cdp.eval(`
     var b = Array.from(document.querySelectorAll('.pv_editActs button')).find(function (x) { return x.textContent === '取消' })
     b.click()

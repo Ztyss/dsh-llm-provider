@@ -261,6 +261,68 @@ check('zai 协议行只读（没有下拉）', zaiProto.row === true && zaiProto
 check('zai 只读文案是 OpenAI Completions', zaiProto.roText === 'OpenAI Completions', zaiProto)
 await shot('card-single-protocol.png')
 
+console.log('== S5 切「默认（跟随目录）」后保存 = 两条 unset（不再被「每一项都要有值」拦）')
+// 用户 11-26 报：opencode-go 改成默认后点保存没反应。根因是 validateProviderEdit 里
+// 09-23 那条 mustKeep（api/baseURL 清空即拦），而「默认」的合法表达正是清空→unset。
+await cdp.eval(`(function(){
+  var card = window.__cardByName('OpenCode Go')
+  if (card === null) throw new Error('找不到 opencode-go 卡片')
+  if (card.querySelector('.pv_pcBody') === null) card.querySelector('.pv_pcHead').click()
+  return 'ok'
+})()`)
+await sleep(450)
+await cdp.eval(`(function(){
+  var card = window.__cardByName('OpenCode Go')
+  var body = card.querySelector('.pv_pcBody')
+  if (body === null) throw new Error('opencode-go 卡片没展开')
+  var rows = body.querySelectorAll('.pv_line.pv_row')
+  for (var i = 0; i < rows.length; i += 1) {
+    var sp = rows[i].querySelector('span')
+    if (sp !== null && sp.textContent === '协议') {
+      var trig = rows[i].querySelector('.pv_selTrigger')
+      if (trig === null) throw new Error('opencode-go 协议行不是下拉')
+      if (rows[i].querySelector('.pv_selMenu') === null) trig.click()
+      return 'opened'
+    }
+  }
+  throw new Error('protocol row not found')
+})()`)
+await sleep(240)
+await cdp.eval(`(function(){
+  var card = window.__cardByName('OpenCode Go')
+  var body = card.querySelector('.pv_pcBody')
+  var rows = body.querySelectorAll('.pv_line.pv_row')
+  for (var i = 0; i < rows.length; i += 1) {
+    var sp = rows[i].querySelector('span')
+    if (sp !== null && sp.textContent === '协议') {
+      var opts = rows[i].querySelectorAll('.pv_selMenu .pv_selOption')
+      for (var j = 0; j < opts.length; j += 1) {
+        if (opts[j].textContent.indexOf('默认（跟随目录）') !== -1) { opts[j].click(); return 'picked' }
+      }
+      throw new Error('default option not found')
+    }
+  }
+  throw new Error('protocol row not found')
+})()`)
+await sleep(260)
+await cdp.eval('delete window.__lastMutate')
+await cdp.eval(`(function(){
+  var card = window.__cardByName('OpenCode Go')
+  var b = Array.from(card.querySelectorAll('.pv_editActs button')).find(function (x) { return x.textContent === '保存修改' })
+  if (b === undefined) throw new Error('save button missing')
+  b.click()
+  return 'clicked'
+})()`)
+await sleep(700)
+const mutDefault = await cdp.eval('window.__lastMutate ?? null')
+const opsDefault = mutDefault === null ? [] : mutDefault.ops
+check('保存成功（有 mutate 载荷）', mutDefault !== null, mutDefault)
+check('两条 op', Array.isArray(opsDefault) && opsDefault.length === 2, opsDefault)
+check('api 写成 unset', opsDefault.some((o) => o.op === 'unset' && o.path[2] === 'api'), opsDefault)
+check('baseURL 写成 unset', opsDefault.some((o) => o.op === 'unset' && o.path[2] === 'baseURL'), opsDefault)
+check('没有 set 空串', opsDefault.every((o) => o.op !== 'set' || (o.value !== '' && o.value !== undefined)), opsDefault)
+await shot('card-default-unset.png')
+
 const failed = checks.filter((c) => c.ok !== true)
 console.log((failed.length === 0 ? 'PASS' : 'FAIL') + ': ' + (checks.length - failed.length) + '/' + checks.length + ' 项通过'
   + (failed.length > 0 ? '；失败项：' + failed.map((c) => c.name).join(' | ') : ''))
