@@ -330,6 +330,42 @@ const pendingTitle = await cdp.eval(`(function(){
 check('给出去因提示（提示重载插件）', typeof pendingTitle === 'string' && pendingTitle.indexOf('重载') !== -1, pendingTitle)
 await shot('protocol-legacy-host.png')
 
+console.log('== S7 长端点：只读地址单行截断，框高不随内容变（用户 11-26 批注）')
+await cdp.send('Page.navigate', { url: 'file:///' + join(here, 'harness.html').replace(/\\/g, '/') + '?addable=1&longUrl=1' })
+await sleep(1200)
+if (await cdp.eval('window.__ready === true') !== true) throw new Error('harness not ready (longUrl)')
+await openAddPanel()
+await pickPreset('Z.ai Coding (CN)')
+const longCase = JSON.parse(await cdp.eval(`(function(){
+  var pi = ${PANEL}; if (pi < 0) return JSON.stringify({ panel: false })
+  var rows = document.querySelectorAll('.pv_pc')[pi].querySelectorAll('.pv_line.pv_row')
+  var urlRo = null, protoRo = null
+  for (var i = 0; i < rows.length; i += 1) {
+    var sp = rows[i].querySelector('span')
+    if (sp === null) continue
+    if (sp.textContent === 'API 地址') urlRo = rows[i].querySelector('span.pv_ro')
+    if (sp.textContent === '协议') protoRo = rows[i].querySelector('span.pv_ro')
+  }
+  if (urlRo === null || protoRo === null) return JSON.stringify({ found: false, hasUrl: urlRo !== null, hasProto: protoRo !== null })
+  var ur = urlRo.getBoundingClientRect()
+  var pr = protoRo.getBoundingClientRect()
+  return JSON.stringify({
+    found: true,
+    urlHeight: Math.round(ur.height),
+    protoHeight: Math.round(pr.height),
+    clipped: urlRo.scrollWidth > urlRo.clientWidth,
+    title: urlRo.title || '',
+    whiteSpace: getComputedStyle(urlRo).whiteSpace,
+    text: urlRo.textContent,
+  })
+})()`))
+check('地址只读格存在', longCase.found === true, longCase)
+check('地址框高度与协议一致（单行）', Math.abs(longCase.urlHeight - longCase.protoHeight) <= 1, longCase)
+check('长地址被截断（scrollWidth > clientWidth）', longCase.clipped === true, longCase)
+check('title 保留完整地址', longCase.title === 'https://token-plan.maas.qwencloudapi.com/compatible-mode/v1', longCase)
+check('文本不换行（nowrap）', longCase.whiteSpace === 'nowrap', longCase)
+await shot('protocol-long-url.png')
+
 const failed = checks.filter((c) => c.ok !== true)
 console.log((failed.length === 0 ? 'PASS' : 'FAIL') + ': ' + (checks.length - failed.length) + '/' + checks.length + ' 项通过'
   + (failed.length > 0 ? '；失败项：' + failed.map((c) => c.name).join(' | ') : ''))

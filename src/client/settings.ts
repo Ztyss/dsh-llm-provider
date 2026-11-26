@@ -1123,7 +1123,10 @@ function AddProviderPanel(props: AddProviderPanelProps) {
               : baseURLForApi(pickedPreset, addrChoice.apis.length === 1 ? addrChoice.apis[0] : '')
             return react.createElement(
               'span',
-              { className: 'pv_field pv_ro' },
+              {
+                className: 'pv_field pv_ro pv_urlRo',
+                title: shownBase === '' ? undefined : shownBase,
+              },
               shownBase === '' ? t('prov.followCatalog') : shownBase,
             )
           }
@@ -3664,7 +3667,10 @@ export function ProviderSettingsSection() {
                 : baseURLForApi(cardPreset, cardChoice.apis.length === 1 ? cardChoice.apis[0] : '')
               return react.createElement(
                 'span',
-                { className: 'pv_field pv_ro' },
+                {
+                  className: 'pv_field pv_ro pv_urlRo',
+                  title: shownBase === '' ? undefined : shownBase,
+                },
                 shownBase === '' ? t('prov.followCatalog') : shownBase,
               )
             })(),

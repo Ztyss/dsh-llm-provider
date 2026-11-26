@@ -179,6 +179,10 @@ var css =
   'border:1px solid var(--dsw-alias-border-l1,rgba(0,0,0,.12));border-radius:10px;' +
   'background:var(--dsw-alias-bg-layer-2,rgba(0,0,0,.03));font-size:13px;line-height:20px;' +
   'color:var(--dsw-alias-label-secondary)}' +
+  // 只读端点：单行截断。长 URL（qwen-token-plan 那种）在 inline-flex 里会换行把行撑高，
+  // 改成 block + nowrap + ellipsis，宽度吃满剩余空间（用户 11-26 批注：保持框大小不变）
+  '.pv_field.pv_urlRo{display:block;flex:1 1 0;min-width:0;overflow:hidden;' +
+  'text-overflow:ellipsis;white-space:nowrap;line-height:20px}' +
   // 模型区外框（零纵向内边距：收起态框=头部行本身，「模型（N）」严格竖向居中；
   // 展开态的底部呼吸感由 .pv_mList / .pv_mEditRow / .pv_me 各自补回——
   // 此前 4px 底 padding 在收起态把头部顶高 1.5px，用户批注文字偏上）
