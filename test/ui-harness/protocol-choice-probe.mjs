@@ -499,6 +499,39 @@ check('窄行下两个按钮仍左对齐', narrowCase.found === true && narrowCa
 await shot('row-narrow.png')
 await cdp.eval(`(function(){ var r = document.getElementById('root'); if (r !== null) r.style.maxWidth = ''; return 'ok' })()`)
 
+console.log('== S11 Custom Gateway（目录外）：四个可编辑框同样宽、右端对齐（用户 11-26 批注）')
+// 目录外预设的路由 ID / API 地址是可编辑 input，此前只有只读格和密钥框加了固定宽，
+// 这两个仍是内容宽（≈265）→ 与其它行右端对不齐。
+await pickPreset('Custom Gateway')
+await sleep(250)
+const gatewayCase = JSON.parse(await cdp.eval(`(function(){
+  var pi = ${PANEL}; if (pi < 0) return JSON.stringify({ panel: false })
+  var panel = document.querySelectorAll('.pv_pc')[pi]
+  var rows = panel.querySelectorAll('.pv_line.pv_row')
+  var want = ['路由 ID', 'API 密钥', 'API 地址', '协议']
+  var out = {}
+  var rights = []
+  for (var i = 0; i < rows.length; i += 1) {
+    var sp = rows[i].querySelector('span')
+    if (sp === null || want.indexOf(sp.textContent) === -1) continue
+    // 协议行是自绘下拉：触发器没有 pv_field 类，只有 .pv_selTrigger（几何同 pv_field）
+    var field = rows[i].querySelector('.pv_field, .pv_selTrigger')
+    if (field === null) continue
+    var r = field.getBoundingClientRect()
+    out[sp.textContent] = Math.round(r.width)
+    rights.push(Math.round(r.right))
+  }
+  return JSON.stringify({
+    widths: out,
+    rightSpread: rights.length === 0 ? null : Math.max.apply(null, rights) - Math.min.apply(null, rights),
+    count: rights.length,
+  })
+})()`))
+check('四行都量到了', gatewayCase.count === 4, gatewayCase)
+check('四个框同样宽（300）', Object.keys(gatewayCase.widths).every((k) => gatewayCase.widths[k] === 300), gatewayCase)
+check('四个框右端对齐', gatewayCase.rightSpread !== null && gatewayCase.rightSpread <= 1, gatewayCase)
+await shot('gateway-align.png')
+
 console.log('== S9 添加块与 provider 卡片同宽（用户 11-26 批注）')
 const widthCase = JSON.parse(await cdp.eval(`(function(){
   var pcs = document.querySelectorAll('.pv_pc')

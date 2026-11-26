@@ -1061,7 +1061,7 @@ function AddProviderPanel(props: AddProviderPanelProps) {
         customPicked !== true
           ? roField(form.routeId)
           : react.createElement('input', {
-              className: 'pv_field pv_key',
+              className: 'pv_field pv_key pv_fitCell',
               value: form.routeId,
               // 自定义网关：路由 ID 是建议值（placeholder 展示），一旦输入即覆盖；
               // 清空则凭据名回落到预设建议值（CUSTOM_GATEWAY_API_KEY），不产生 _API_KEY 这种残缺名
@@ -1131,7 +1131,7 @@ function AddProviderPanel(props: AddProviderPanelProps) {
             )
           }
           return react.createElement('input', {
-            className: 'pv_field pv_key',
+            className: 'pv_field pv_key pv_fitCell',
             value: form.baseURL,
             placeholder: t('edit.baseUrlPlaceholder'),
             onChange: function (event: FieldEvent) { patchForm({ baseURL: event.target.value }) },
