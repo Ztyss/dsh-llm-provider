@@ -211,6 +211,23 @@ const pUnselected = await proto()
 check('未选供应商时协议是空只读', pUnselected.isReadonly === true && pUnselected.roText === '', pUnselected)
 const uUnselected = await urlRow()
 check('未选供应商时地址是空只读', uUnselected.isRo === true && (uUnselected.roText === '' || uUnselected.roText === null), uUnselected)
+// 空只读框的高度不能塌：.pv_field 的 min-height 是内容盒语义（20+12+2=34），
+// pv_fit240 一加 border-box 就变成总高 20（用户 11-26 报：竖向被压缩、框线看着不对）
+const fieldHeights = JSON.parse(await cdp.eval(`(function(){
+  var pi = ${PANEL}; if (pi < 0) return JSON.stringify({})
+  var panel = document.querySelectorAll('.pv_pc')[pi]
+  var rows = panel.querySelectorAll('.pv_line.pv_row')
+  var out = {}
+  for (var i = 0; i < rows.length; i += 1) {
+    var sp = rows[i].querySelector('span')
+    if (sp === null) continue
+    var field = rows[i].querySelector('.pv_field')
+    if (field !== null) out[sp.textContent] = Math.round(field.getBoundingClientRect().height)
+  }
+  return JSON.stringify(out)
+})()`))
+const heightValues = Object.keys(fieldHeights).map((k) => fieldHeights[k])
+check('空只读框高度与输入框一致（34）', heightValues.length > 0 && heightValues.every((h) => h === 34), fieldHeights)
 
 console.log('== S0 选中 opencode-go（多协议）')
 await openAddPanel()
