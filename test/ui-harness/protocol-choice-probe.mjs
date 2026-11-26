@@ -429,6 +429,31 @@ check('协议框与地址框同宽且右端对齐', alignCase.protoWidth === ali
 check('查询配置与发现模型左对齐', alignCase.btnLeftDelta <= 1, alignCase)
 await shot('row-align.png')
 
+console.log('== S9 添加块与 provider 卡片同宽（用户 11-26 批注）')
+const widthCase = JSON.parse(await cdp.eval(`(function(){
+  var pcs = document.querySelectorAll('.pv_pc')
+  var panel = null, card = null
+  for (var i = 0; i < pcs.length; i += 1) {
+    if (pcs[i].querySelector('.pv_pickBtn') !== null) panel = pcs[i]
+    else if (card === null && pcs[i].querySelector('.pv_pcHead') !== null) card = pcs[i]
+  }
+  if (panel === null || card === null) return JSON.stringify({ found: false, hasPanel: panel !== null, hasCard: card !== null })
+  var pr = panel.getBoundingClientRect(), cr = card.getBoundingClientRect()
+  return JSON.stringify({
+    found: true,
+    panelWidth: Math.round(pr.width),
+    cardWidth: Math.round(cr.width),
+    panelLeft: Math.round(pr.left),
+    panelRight: Math.round(pr.right),
+    cardLeft: Math.round(cr.left),
+    cardRight: Math.round(cr.right),
+    panelParent: panel.parentElement === null ? null : panel.parentElement.className,
+    cardParent: card.parentElement === null ? null : card.parentElement.className,
+  })
+})()`))
+check('添加面板与卡片同宽', widthCase.found === true && Math.abs(widthCase.panelWidth - widthCase.cardWidth) <= 1, widthCase)
+check('两者左缘对齐', widthCase.found === true && Math.abs(widthCase.panelLeft - widthCase.cardLeft) <= 1, widthCase)
+
 const failed = checks.filter((c) => c.ok !== true)
 console.log((failed.length === 0 ? 'PASS' : 'FAIL') + ': ' + (checks.length - failed.length) + '/' + checks.length + ' 项通过'
   + (failed.length > 0 ? '；失败项：' + failed.map((c) => c.name).join(' | ') : ''))
