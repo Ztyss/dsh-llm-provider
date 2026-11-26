@@ -182,13 +182,18 @@ var css =
   // 只读端点：单行截断，宽度固定 240（不占满值列）——长 URL 换行会把行撑高；
   // justify-self:start 让它留在值列左侧，「查询配置」按钮仍在第三列（行尾）位置不动
   //（用户 11-26 批注：进一步缩小地址框，查询配置位置也不要动）
-  '.pv_field.pv_urlRo{display:block;width:240px;min-width:0;max-width:100%;justify-self:start;' +
+  '.pv_field.pv_urlRo{display:block;width:320px;min-width:0;max-width:100%;justify-self:start;' +
   'box-sizing:border-box;min-height:34px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;line-height:20px}' +
-  // 行内值控件统一 240（border-box）＋ 高度钉在 34（20 行高 + 12 内边距 + 2 边框）：
+  // 行内值控件统一 320（border-box）＋ 高度钉在 34（20 行高 + 12 内边距 + 2 边框）：
   // 只加 border-box 会把 .pv_field 的 min-height:20（内容盒语义）压成总高 20，
-  // 空只读框因此塌成 14~20px（用户 11-26 报：竖向被压缩、框线看着不对）
-  '.pv_row .pv_fit240{width:240px;box-sizing:border-box;min-width:0;min-height:34px}' +
-  '.pv_row .pv_sel{width:240px;box-sizing:border-box}' +
+  // 空只读框因此塌成 14~20px（用户 11-26 报：竖向被压缩、框线看着不对）。
+  // 320 是「四框同宽 + 按钮同列」前提下，让发现模型右缘贴到「获取密钥」左侧的宽度
+  //（用户 11-26 批注：框再宽一点，别在按钮和链接之间留一大片空白）
+  '.pv_row .pv_fitCell{width:320px;box-sizing:border-box;min-width:0;min-height:34px}' +
+  '.pv_row .pv_sel{width:320px;box-sizing:border-box}' +
+  // 触发器没写 width（原来靠 min-width:240 定宽），.pv_sel 定宽后必须补 100%，
+  // 否则弹层按 320、触发器按内容 → 两者右缘差一截（drive 的几何断言会抓到）
+  '.pv_row .pv_sel > .pv_selTrigger{width:100%}' +
   // 模型区外框（零纵向内边距：收起态框=头部行本身，「模型（N）」严格竖向居中；
   // 展开态的底部呼吸感由 .pv_mList / .pv_mEditRow / .pv_me 各自补回——
   // 此前 4px 底 padding 在收起态把头部顶高 1.5px，用户批注文字偏上）

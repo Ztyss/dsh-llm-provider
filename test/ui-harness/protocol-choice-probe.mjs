@@ -389,7 +389,7 @@ check('长地址被截断（scrollWidth > clientWidth）', longCase.clipped === 
 check('title 保留完整地址', longCase.title === 'https://token-plan.maas.qwencloudapi.com/compatible-mode/v1', longCase)
 check('文本不换行（nowrap）', longCase.whiteSpace === 'nowrap', longCase)
 // 用户 11-26 再批注：进一步缩小地址框，但「查询配置」按钮位置不许动（仍贴行尾）
-check('地址框宽度固定 240（不占满整行）', longCase.urlWidth === 240, longCase)
+check('地址框宽度固定 320（不占满整行）', longCase.urlWidth === 320, longCase)
 // 值列统一 240 后按钮紧跟地址框（不再贴行尾）；「与发现模型左对齐」见 S8
 check('查询配置紧跟地址框', longCase.btnToUrlGap !== null && Math.abs(longCase.btnToUrlGap) <= 12, longCase)
 await shot('protocol-long-url.png')
@@ -429,6 +429,7 @@ const alignCase = JSON.parse(await cdp.eval(`(function(){
   }
   var kr = keyInput.getBoundingClientRect(), ur = urlRo.getBoundingClientRect(), pr = protoRo.getBoundingClientRect()
   var dr = discover.getBoundingClientRect(), qr = query.getBoundingClientRect()
+  var lr = link === null ? null : link.getBoundingClientRect()
   return JSON.stringify({
     found: true,
     keyWidth: Math.round(kr.width),
@@ -437,6 +438,7 @@ const alignCase = JSON.parse(await cdp.eval(`(function(){
     protoRightDelta: Math.round(Math.abs(pr.right - ur.right)),
     keyRightDelta: Math.round(Math.abs(kr.right - ur.right)),
     btnLeftDelta: Math.round(Math.abs(qr.left - dr.left)),
+    linkLeftGap: lr === null ? null : Math.round(lr.left - dr.right),
     hasLink: link !== null,
   })
 })()`))
@@ -444,6 +446,8 @@ check('夹具覆盖了「获取密钥」链接', alignCase.hasLink === true, ali
 check('密钥框与地址框同宽', alignCase.keyWidth === alignCase.urlWidth, alignCase)
 check('协议框与地址框同宽且右端对齐', alignCase.protoWidth === alignCase.urlWidth && alignCase.protoRightDelta <= 1, alignCase)
 check('查询配置与发现模型左对齐', alignCase.btnLeftDelta <= 1, alignCase)
+// 值列加宽到 320 后，发现模型右缘应贴到「获取密钥」左侧（用户 11-26 批注：别留一大片空白）
+check('发现模型贴着获取密钥（间隙 ≤ 30）', alignCase.linkLeftGap !== null && alignCase.linkLeftGap >= 0 && alignCase.linkLeftGap <= 30, alignCase)
 await shot('row-align.png')
 
 console.log('== S9 添加块与 provider 卡片同宽（用户 11-26 批注）')
