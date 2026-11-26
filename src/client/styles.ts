@@ -179,10 +179,11 @@ var css =
   'border:1px solid var(--dsw-alias-border-l1,rgba(0,0,0,.12));border-radius:10px;' +
   'background:var(--dsw-alias-bg-layer-2,rgba(0,0,0,.03));font-size:13px;line-height:20px;' +
   'color:var(--dsw-alias-label-secondary)}' +
-  // 只读端点：单行截断。长 URL（qwen-token-plan 那种）在 inline-flex 里会换行把行撑高，
-  // 改成 block + nowrap + ellipsis，宽度吃满剩余空间（用户 11-26 批注：保持框大小不变）
-  '.pv_field.pv_urlRo{display:block;flex:1 1 0;min-width:0;overflow:hidden;' +
-  'text-overflow:ellipsis;white-space:nowrap;line-height:20px}' +
+  // 只读端点：单行截断，宽度固定 240（不占满值列）——长 URL 换行会把行撑高；
+  // justify-self:start 让它留在值列左侧，「查询配置」按钮仍在第三列（行尾）位置不动
+  //（用户 11-26 批注：进一步缩小地址框，查询配置位置也不要动）
+  '.pv_field.pv_urlRo{display:block;width:240px;min-width:0;max-width:100%;justify-self:start;' +
+  'box-sizing:border-box;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;line-height:20px}' +
   // 模型区外框（零纵向内边距：收起态框=头部行本身，「模型（N）」严格竖向居中；
   // 展开态的底部呼吸感由 .pv_mList / .pv_mEditRow / .pv_me 各自补回——
   // 此前 4px 底 padding 在收起态把头部顶高 1.5px，用户批注文字偏上）

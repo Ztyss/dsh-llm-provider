@@ -339,20 +339,27 @@ await pickPreset('Z.ai Coding (CN)')
 const longCase = JSON.parse(await cdp.eval(`(function(){
   var pi = ${PANEL}; if (pi < 0) return JSON.stringify({ panel: false })
   var rows = document.querySelectorAll('.pv_pc')[pi].querySelectorAll('.pv_line.pv_row')
-  var urlRo = null, protoRo = null
+  var urlRo = null, protoRo = null, urlRow = null
   for (var i = 0; i < rows.length; i += 1) {
     var sp = rows[i].querySelector('span')
     if (sp === null) continue
-    if (sp.textContent === 'API 地址') urlRo = rows[i].querySelector('span.pv_ro')
+    if (sp.textContent === 'API 地址') { urlRow = rows[i]; urlRo = rows[i].querySelector('span.pv_ro') }
     if (sp.textContent === '协议') protoRo = rows[i].querySelector('span.pv_ro')
   }
   if (urlRo === null || protoRo === null) return JSON.stringify({ found: false, hasUrl: urlRo !== null, hasProto: protoRo !== null })
   var ur = urlRo.getBoundingClientRect()
   var pr = protoRo.getBoundingClientRect()
+  var btn = urlRow === null ? null : urlRow.querySelector('button')
+  var br = btn === null ? null : btn.getBoundingClientRect()
+  var rr = urlRow === null ? null : urlRow.getBoundingClientRect()
   return JSON.stringify({
     found: true,
     urlHeight: Math.round(ur.height),
     protoHeight: Math.round(pr.height),
+    urlWidth: Math.round(ur.width),
+    rowWidth: rr === null ? null : Math.round(rr.width),
+    btnRightGap: br === null || rr === null ? null : Math.round(rr.right - br.right),
+    btnToUrlGap: br === null ? null : Math.round(br.left - ur.right),
     clipped: urlRo.scrollWidth > urlRo.clientWidth,
     title: urlRo.title || '',
     whiteSpace: getComputedStyle(urlRo).whiteSpace,
@@ -364,6 +371,9 @@ check('地址框高度与协议一致（单行）', Math.abs(longCase.urlHeight 
 check('长地址被截断（scrollWidth > clientWidth）', longCase.clipped === true, longCase)
 check('title 保留完整地址', longCase.title === 'https://token-plan.maas.qwencloudapi.com/compatible-mode/v1', longCase)
 check('文本不换行（nowrap）', longCase.whiteSpace === 'nowrap', longCase)
+// 用户 11-26 再批注：进一步缩小地址框，但「查询配置」按钮位置不许动（仍贴行尾）
+check('地址框宽度固定 240（不占满整行）', longCase.urlWidth === 240, longCase)
+check('查询配置按钮仍贴行右端（位置没动）', longCase.btnRightGap !== null && Math.abs(longCase.btnRightGap) <= 2, longCase)
 await shot('protocol-long-url.png')
 
 const failed = checks.filter((c) => c.ok !== true)
