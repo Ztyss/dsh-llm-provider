@@ -49,12 +49,13 @@ const {
   filterAvailableModels,
   isDefaultCatalogEquivalent,
   modelListPayload,
+  modelsNotInHostCatalog,
   patchModelRow,
   payloadFromRows,
   resolveAddDefaults,
   validateModelRows,
 } = moduleExports
-for (const [name, fn] of Object.entries({ addModelRow, addRowsFromAvailable, availableModelRows, buildEditRows, buildModelEditor, filterAvailableModels, isDefaultCatalogEquivalent, modelListPayload, patchModelRow, payloadFromRows, resolveAddDefaults, validateModelRows })) {
+for (const [name, fn] of Object.entries({ addModelRow, addRowsFromAvailable, availableModelRows, buildEditRows, buildModelEditor, filterAvailableModels, isDefaultCatalogEquivalent, modelListPayload, modelsNotInHostCatalog, patchModelRow, payloadFromRows, resolveAddDefaults, validateModelRows })) {
   if (typeof fn !== 'function') {
     console.error(`lib/client.js 没有导出 ${name}（先 npm run build，并确认 src/client/index.ts 的导出名单）`)
     process.exit(2)
@@ -420,5 +421,17 @@ check('官方路由的裸 id 声明保持裸 {id}（参数以上游目录为准�
   const e = Array.isArray(p) ? p.find((x) => x.id === 'deepseek-v4-flash') : undefined
   return e !== undefined && Object.keys(e).length === 1
 })())
+// ---- 宿主目录校验（保存前拦截「未收录、不可用」）----
+// 宿主（DSH 内置 pi-ai，官方 llm-pi-ai 校验时用它）与插件桥接副本可能差几个版本：
+// 候选里会出现宿主不认识的 id，保存时宿主直接拒绝（用户 11-26 报的 gemini-4-argon）。
+{
+  const host = { 'opencode-go': ['deepseek-v4.1-flash', 'gemini-4-argon-contributor'] }
+  check('全在宿主目录 → 不拦', modelsNotInHostCatalog('opencode-go', ['deepseek-v4.1-flash'], host).length === 0)
+  check('宿主目录缺该 id → 挑出来', JSON.stringify(modelsNotInHostCatalog('opencode-go', ['gemini-4-argon'], host)) === '["gemini-4-argon"]')
+  check('部分缺 → 只报缺的', JSON.stringify(modelsNotInHostCatalog('opencode-go', ['deepseek-v4.1-flash', 'gemini-4-argon'], host)) === '["gemini-4-argon"]')
+  check('目录外 provider（宿主没这家）→ 不拦', modelsNotInHostCatalog('my-gateway', ['whatever'], host).length === 0)
+  check('没拿到宿主目录 → 不拦（不误伤）', modelsNotInHostCatalog('opencode-go', ['gemini-4-argon'], undefined).length === 0)
+  check('空 id 跳过', modelsNotInHostCatalog('opencode-go', [''], host).length === 0)
+}
 console.log(failures === 0 ? '\n逐模型清单编辑测试全部通过' : `\n${failures} 个失败`)
 process.exit(failures === 0 ? 0 : 1)

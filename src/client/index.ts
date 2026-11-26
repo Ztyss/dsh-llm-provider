@@ -188,4 +188,4 @@ export { piAiBridgeRows, piAiUpstreamText, piAiToggleState, presetPickState, pro
 export { providerEditForm, providerEditSaveOps, validateProviderEdit, isProviderEditDirty, PROVIDER_API_OPTIONS, providerApiLabel, apiChoiceOf, baseURLForApi, needsExplicitApi } from './provider-edit.js'
 export { reasoningTextOf, defaultEffortOf, headlineChips, shortWindowLabel, relativeTime, resetCountdownText, quotaShortOf, quotaTextOf, quotaTipOf, balanceTotalOf, lookupAccount, providerAlerts } from './format.js'
 export { LOCAL_DICT, localT, t, tf, setT } from './i18n.js'
-export { buildModelEditor, patchModelRow, addModelRow, validateModelRows, modelListPayload, isDefaultCatalogEquivalent } from './model-editor.js'
+export { buildModelEditor, patchModelRow, addModelRow, validateModelRows, modelListPayload, isDefaultCatalogEquivalent, modelsNotInHostCatalog } from './model-editor.js'

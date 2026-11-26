@@ -23,7 +23,7 @@ import Schema from '@deepseek-ai/schemastery'
 import { fetchAvailableModels } from './available-models.js'
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { activePiAiRoot, loadBridge, piAiNeedsRestart, readPiAiPreference, readVendorStatus, removeTree, safeInstalledVersions, safeRootDir, setPiAiPreference, vendorDir } from './bridge.js'
+import { activePiAiRoot, hostPiAiRoot, loadBridge, piAiNeedsRestart, readPiAiPreference, readVendorStatus, removeTree, safeInstalledVersions, safeRootDir, setPiAiPreference, vendorDir } from './bridge.js'
 import { configAccessKind } from './kernel-compat.js'
 // 显式再导出：测试（test/kernel-compat.mjs）直接吃 lib/kernel-compat.js 的这些纯函数，
 // 不再导出会被 tsdown 摇掉（本入口只用 configAccessKind）。
@@ -649,6 +649,37 @@ export function apply(ctx: PluginContext, config: unknown): void {
     }
     return modelDetailsCache.value
   }
+  /**
+   * 宿主内置 pi-ai 目录的模型 id 集（provider → id[]），随 /provider/models 下发。
+   *
+   * 官方 `llm-pi-ai` 的保存校验用的是宿主那份 pi-ai（可能与桥接副本差几个版本）——
+   * 界面上看到的候选来自桥接目录，宿主不认识的 id 会存不进去。客户端拿这份集合
+   * 做保存前拦截，给出「未收录、不可用」的明确提示。
+   * 定位不到宿主 pi-ai 时返回 undefined（客户端跳过校验，不误伤）。
+   */
+  let hostCatalogCache: { at: number; value: Record<string, string[]> | undefined } | undefined
+  const hostCatalog = (): Record<string, string[]> | undefined => {
+    if (hostCatalogCache !== undefined && Date.now() - hostCatalogCache.at <= 60_000) return hostCatalogCache.value
+    let value: Record<string, string[]> | undefined
+    try {
+      const root = hostPiAiRoot()
+      if (root !== undefined) {
+        value = {}
+        for (const detail of loadModelDetails(root)) {
+          if (typeof detail.provider !== 'string' || detail.provider === '') continue
+          if (typeof detail.id !== 'string' || detail.id === '') continue
+          const list = value[detail.provider] ?? []
+          list.push(detail.id)
+          value[detail.provider] = list
+        }
+      }
+    } catch (error) {
+      logger?.warn?.(`宿主 pi-ai 目录读取失败（跳过保存前校验）：${messageOf(error)}`)
+      value = undefined
+    }
+    hostCatalogCache = { at: Date.now(), value }
+    return value
+  }
   ctx.effect(
     () => webServer.register({
       kind: 'exact',
@@ -681,7 +712,7 @@ export function apply(ctx: PluginContext, config: unknown): void {
             }
             modelDetailsCache = { at: Date.now(), value }
           }
-          json(res, 200, { models: modelDetailsCache.value, fetchedAt: new Date().toISOString() })
+          json(res, 200, { models: modelDetailsCache.value, fetchedAt: new Date().toISOString(), hostCatalog: hostCatalog() })
         })()
       },
     }),

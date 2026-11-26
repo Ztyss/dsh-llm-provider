@@ -586,6 +586,61 @@ const widthCase = JSON.parse(await cdp.eval(`(function(){
 check('添加面板与卡片同宽', widthCase.found === true && Math.abs(widthCase.panelWidth - widthCase.cardWidth) <= 1, widthCase)
 check('两者左缘对齐', widthCase.found === true && Math.abs(widthCase.panelLeft - widthCase.cardLeft) <= 1, widthCase)
 
+console.log('== S13 保存前校验：模型不在宿主内置 pi-ai 目录 → 拦下并说明（用户 11-26 批注）')
+// 夹具 ?hostMissing=1 把 opencode-go 的 deepseek-flash 从宿主目录里删掉（模拟版本差）。
+// 勾一个别的模型制造改动后保存：payload 里含 deepseek-flash → 必须被拦，且不发 set-models。
+await cdp.send('Page.navigate', { url: 'file:///' + join(here, 'harness.html').replace(/\\/g, '/') + '?hostMissing=1' })
+await sleep(1200)
+if (await cdp.eval('window.__ready === true') !== true) throw new Error('harness not ready (hostMissing)')
+await cdp.eval(`document.querySelector('.pv_pc .pv_pcHead').click()`)
+await sleep(350)
+await cdp.eval(`document.querySelector('.pv_pc .pv_mHead').click()`)
+await sleep(350)
+await cdp.eval(`(function(){
+  var b = Array.from(document.querySelectorAll('button')).find(function (x) { return x.textContent === '编辑模型' })
+  if (b === undefined) throw new Error('编辑模型按钮缺失')
+  b.click()
+  return 'ok'
+})()`)
+for (let i = 0; i < 20; i += 1) {
+  if (await cdp.eval('document.querySelectorAll(".pv_meRow").length > 0') === true) break
+  await sleep(150)
+}
+if (await cdp.eval('document.querySelectorAll(".pv_meRow").length > 0') !== true) throw new Error('模型编辑器没出来')
+await sleep(300)
+await cdp.eval(`(function(){
+  var rows = Array.from(document.querySelectorAll('.pv_meRow'))
+  for (var i = 0; i < rows.length; i += 1) {
+    var id = (rows[i].querySelector('.pv_mId') || {}).textContent
+    if (id === 'kimi-k3') {
+      var c = rows[i].querySelector('.pv_meCheck')
+      if (c !== null && c.checked !== true) c.click()
+      return 'toggled'
+    }
+  }
+  return 'not-found'
+})()`)
+await sleep(300)
+await cdp.eval('delete window.__lastSetModels')
+await cdp.eval(`(function(){
+  var b = Array.from(document.querySelectorAll('.pv_meActs button')).find(function (x) { return x.textContent === '保存' })
+  if (b === undefined) throw new Error('保存按钮缺失')
+  b.click()
+  return 'ok'
+})()`)
+await sleep(600)
+const hostGuard = JSON.parse(await cdp.eval(`(function(){
+  var box = document.querySelector('.pv_me')
+  return JSON.stringify({
+    text: box === null ? '' : box.textContent,
+    setModels: window.__lastSetModels === undefined ? null : window.__lastSetModels,
+  })
+})()`))
+check('拦下并说明「不在宿主内置 pi-ai 目录」', hostGuard.text.indexOf('不在宿主内置 pi-ai 目录') !== -1, hostGuard)
+check('提示里不推荐替代 id', hostGuard.text.indexOf('当前可用') === -1, hostGuard)
+check('没有发出 set-models 请求', hostGuard.setModels === null, hostGuard === null ? {} : { setModels: hostGuard.setModels })
+await shot('host-catalog-guard.png')
+
 const failed = checks.filter((c) => c.ok !== true)
 console.log((failed.length === 0 ? 'PASS' : 'FAIL') + ': ' + (checks.length - failed.length) + '/' + checks.length + ' 项通过'
   + (failed.length > 0 ? '；失败项：' + failed.map((c) => c.name).join(' | ') : ''))
