@@ -215,6 +215,52 @@ check('baseURL 联动到目录端点', ops.some((o) => o.op === 'set' && o.path[
 check('路径带字段名（不整段替换）', ops.every((o) => o.path.length === 3), ops)
 await shot('card-protocol-saved.png')
 
+console.log('== S4 单协议家（zai）卡片 → 协议只读显示唯一协议，不给「默认」')
+// 「默认（跟随目录）」对单协议家是误导项：目录里只有 openai-completions，选它和选协议等价，
+// 而写死 api 只会丢掉目录 provider 复用（用户 11-26 批注）。
+await cdp.eval(`(function(){
+  window.__cardByName = function (name) {
+    var cards = document.querySelectorAll('.pv_pc')
+    for (var i = 0; i < cards.length; i += 1) {
+      var nm = cards[i].querySelector('.pv_pcName')
+      if (nm !== null && nm.textContent === name) return cards[i]
+    }
+    return null
+  }
+})()`)
+// 保存后 refresh(true) 会重渲染卡片，等它落地再展开（否则点击可能落在旧节点上）
+await sleep(900)
+for (let attempt = 0; attempt < 3; attempt += 1) {
+  const expanded = await cdp.eval(`(function(){
+    var card = window.__cardByName('Z.ai Coding (CN)')
+    if (card === null) throw new Error('找不到 zai 卡片')
+    if (card.querySelector('.pv_pcBody') !== null) return true
+    card.querySelector('.pv_pcHead').click()
+    return false
+  })()`)
+  if (expanded === true) break
+  await sleep(400)
+}
+const zaiProto = JSON.parse(await cdp.eval(`(function(){
+  var card = window.__cardByName('Z.ai Coding (CN)')
+  if (card === null) return JSON.stringify({ card: false })
+  var body = card.querySelector('.pv_pcBody')
+  if (body === null) return JSON.stringify({ body: false })
+  var rows = body.querySelectorAll('.pv_line.pv_row')
+  for (var i = 0; i < rows.length; i += 1) {
+    var sp = rows[i].querySelector('span')
+    if (sp !== null && sp.textContent === '协议') {
+      var trig = rows[i].querySelector('.pv_selTrigger')
+      var ro = rows[i].querySelector('span.pv_ro')
+      return JSON.stringify({ row: true, isSelect: trig !== null, isReadonly: ro !== null, roText: ro === null ? null : ro.textContent })
+    }
+  }
+  return JSON.stringify({ row: false })
+})()`))
+check('zai 协议行只读（没有下拉）', zaiProto.row === true && zaiProto.isReadonly === true && zaiProto.isSelect === false, zaiProto)
+check('zai 只读文案是 OpenAI Completions', zaiProto.roText === 'OpenAI Completions', zaiProto)
+await shot('card-single-protocol.png')
+
 const failed = checks.filter((c) => c.ok !== true)
 console.log((failed.length === 0 ? 'PASS' : 'FAIL') + ': ' + (checks.length - failed.length) + '/' + checks.length + ' 项通过'
   + (failed.length > 0 ? '；失败项：' + failed.map((c) => c.name).join(' | ') : ''))
