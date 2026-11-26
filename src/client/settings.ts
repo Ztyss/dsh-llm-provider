@@ -1141,7 +1141,8 @@ function AddProviderPanel(props: AddProviderPanelProps) {
         react.createElement('button', {
           type: 'button',
           className: 'pv_action',
-          style: { marginLeft: '0' },
+          // 地址框缩到固定宽后，按钮仍贴行尾（用户 11-26 批注：查询配置位置不要动）
+          style: { marginLeft: 'auto' },
           // 与「发现模型」同款：密钥或 API 地址任一为空就置灰（用户 09-23 批注 1：两者都填才可点）
           disabled: String(form.key ?? '').trim() === '' || String(form.baseURL ?? '').trim() === '',
           title: t('prov.queryConfigTip'),
@@ -3677,7 +3678,8 @@ export function ProviderSettingsSection() {
             react.createElement('button', {
               type: 'button',
               className: 'pv_action',
-              style: { marginLeft: '0' },
+              // 地址框缩到固定宽后，按钮仍贴行尾（用户 11-26 批注：查询配置位置不要动）
+              style: { marginLeft: 'auto' },
               title: t('prov.queryConfigTip'),
               onClick: function () {
                 if (account.queryConfigNeeded !== true) {
