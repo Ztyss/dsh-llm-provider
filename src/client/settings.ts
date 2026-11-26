@@ -1077,6 +1077,10 @@ function AddProviderPanel(props: AddProviderPanelProps) {
                 patchForm({ routeId: next, apiKeyEnv: next.toUpperCase().replace(/[^A-Z0-9]/g, '_') + '_API_KEY' })
               },
             }),
+        // 尾部两个槽（按钮槽 / 链接槽）：本行没有按钮和链接，留空占位，
+        // 保证与密钥 / 地址 / 协议四行的尾部等宽（用户 11-26 批注：四框要同宽）
+        react.createElement('span', { className: 'pv_rowSlot', key: 'slotBtn' }),
+        react.createElement('span', { className: 'pv_rowSlot', key: 'slotLink' }),
       ),
       react.createElement(
         'div',
@@ -1091,21 +1095,25 @@ function AddProviderPanel(props: AddProviderPanelProps) {
               value: form.key,
               onChange: function (event: FieldEvent) { patchForm({ key: event.target.value }) },
             }),
-        // 「发现模型」从底部按钮行挪到 API 密钥旁（用户 09-23 批注）：marginLeft:0 贴输入框，
-        // 与 provider 编辑页「保存」同款；没选供应商时一并置灰（那时密钥框都不可填）
-        react.createElement('button', {
-          type: 'button',
-          className: 'pv_action',
-          style: { marginLeft: '0' },
-          // 没选供应商或密钥还空着就置灰（用户 09-23 批注 1：两个都填了才可点）。
-          // 不再要求 API 地址：目录内供应商的端点由目录给（预设不预填 = 跟随目录），
-          // 地址空着是正常态，别让「默认（跟随目录）」这种配置从一开始就点不下去。
-          disabled: fieldEditable !== true || String(form.key ?? '').trim() === '' || test.phase === 'run',
-          onClick: runTest,
-        }, test.phase === 'run' ? t('prov.discovering') : t('prov.discover')),
-        form.websiteUrl === undefined
-          ? null
-          : react.createElement('a', { className: 'pv_pcLink', href: form.websiteUrl, target: '_blank', rel: 'noreferrer', style: { marginLeft: 'auto' } }, t('prov.keyLink')),
+        // 按钮槽：「发现模型」右对齐放进 80px 槽里，槽宽与其它行一致
+        react.createElement('span', { className: 'pv_rowSlot', key: 'slotBtn' },
+          react.createElement('button', {
+            type: 'button',
+            className: 'pv_action',
+            style: { marginLeft: '0' },
+            // 没选供应商或密钥还空着就置灰（用户 09-23 批注 1：两个都填了才可点）。
+            // 不再要求 API 地址：目录内供应商的端点由目录给（预设不预填 = 跟随目录），
+            // 地址空着是正常态，别让「默认（跟随目录）」这种配置从一开始就点不下去。
+            disabled: fieldEditable !== true || String(form.key ?? '').trim() === '' || test.phase === 'run',
+            onClick: runTest,
+          }, test.phase === 'run' ? t('prov.discovering') : t('prov.discover')),
+        ),
+        // 链接槽：「获取密钥」右对齐（没官网链接时槽仍在，只是空着）
+        react.createElement('span', { className: 'pv_rowSlot', key: 'slotLink' },
+          form.websiteUrl === undefined
+            ? null
+            : react.createElement('a', { className: 'pv_pcLink', href: form.websiteUrl, target: '_blank', rel: 'noreferrer' }, t('prov.keyLink')),
+        ),
       ),
       react.createElement(
         'div',
@@ -1137,29 +1145,27 @@ function AddProviderPanel(props: AddProviderPanelProps) {
             onChange: function (event: FieldEvent) { patchForm({ baseURL: event.target.value }) },
           })
         })(),
-        // 「查询配置」同样从底部按钮行挪到 API 地址旁（用户 09-23 批注）
-        react.createElement('button', {
-          type: 'button',
-          className: 'pv_action',
-          // 值列统一 240 后按钮紧跟地址框＝与「发现模型」左对齐（用户 11-26 批注）
-          style: { marginLeft: '0' },
-          // 与「发现模型」同款：密钥或 API 地址任一为空就置灰（用户 09-23 批注 1：两者都填才可点）
-          disabled: String(form.key ?? '').trim() === '' || String(form.baseURL ?? '').trim() === '',
-          title: t('prov.queryConfigTip'),
-          onClick: function () {
-            var pickedPreset = presets.find(function (p: ProviderPreset) { return p.id === form.presetId })
-            if (pickedPreset === undefined || pickedPreset.queryConfigNeeded !== true) {
-              setTest({ phase: 'ok', message: t('prov.noQueryConfigNeeded') })
-              return
-            }
-            setQueryCookieOpen(true)
-          },
-        }, t('prov.queryConfig')),
-        // 密钥行末尾有「获取密钥」链接（固定 80px）：地址行补同宽空位，两行的值列才会
-        // 同宽、两个按钮才会同列（用户 11-26 批注：qwen 的「发现模型」被压成两行）
-        form.websiteUrl === undefined
-          ? null
-          : react.createElement('span', { key: 'keyLinkSpacer', style: { flex: '0 0 80px', width: '80px' } }),
+        // 按钮槽：「查询配置」右对齐，槽宽与密钥行一致（两按钮因此永远同列）
+        react.createElement('span', { className: 'pv_rowSlot', key: 'slotBtn' },
+          react.createElement('button', {
+            type: 'button',
+            className: 'pv_action',
+            style: { marginLeft: '0' },
+            // 与「发现模型」同款：密钥或 API 地址任一为空就置灰（用户 09-23 批注 1：两者都填才可点）
+            disabled: String(form.key ?? '').trim() === '' || String(form.baseURL ?? '').trim() === '',
+            title: t('prov.queryConfigTip'),
+            onClick: function () {
+              var pickedPreset = presets.find(function (p: ProviderPreset) { return p.id === form.presetId })
+              if (pickedPreset === undefined || pickedPreset.queryConfigNeeded !== true) {
+                setTest({ phase: 'ok', message: t('prov.noQueryConfigNeeded') })
+                return
+              }
+              setQueryCookieOpen(true)
+            },
+          }, t('prov.queryConfig')),
+        ),
+        // 链接槽：地址行没有官网链接，留空占位（与密钥行同宽，值列才会四行同宽）
+        react.createElement('span', { className: 'pv_rowSlot', key: 'slotLink' }),
       ),
       react.createElement(
         'div',
@@ -1203,6 +1209,9 @@ function AddProviderPanel(props: AddProviderPanelProps) {
             },
           })
         })(),
+        // 协议行同样带两个空槽：与密钥 / 地址 / 路由 ID 四行尾宽一致 → 值列同宽
+        react.createElement('span', { className: 'pv_rowSlot', key: 'slotBtn' }),
+        react.createElement('span', { className: 'pv_rowSlot', key: 'slotLink' }),
       ),
       react.createElement(
         'div',

@@ -182,21 +182,21 @@ var css =
   // 只读端点：单行截断，宽度固定 240（不占满值列）——长 URL 换行会把行撑高；
   // justify-self:start 让它留在值列左侧，「查询配置」按钮仍在第三列（行尾）位置不动
   //（用户 11-26 批注：进一步缩小地址框，查询配置位置也不要动）
-  '.pv_field.pv_urlRo{display:block;width:300px;flex:0 1 auto;min-width:0;max-width:100%;justify-self:start;' +
+  '.pv_field.pv_urlRo{display:block;flex:1 1 0;width:auto;max-width:300px;min-width:0;max-width:300px;' +
   'box-sizing:border-box;min-height:34px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;line-height:20px}' +
-  // 行内值控件统一 300（border-box）＋ 高度钉在 34（20 行高 + 12 内边距 + 2 边框）：
-  // 只加 border-box 会把 .pv_field 的 min-height:20（内容盒语义）压成总高 20，
-  // 空只读框因此塌成 14~20px（用户 11-26 报）。
-  // flex:0 1 auto 让它在窄面板里先被压缩（截断），而不是把按钮挤成两行。
-  '.pv_row .pv_fitCell{width:300px;flex:0 1 auto;box-sizing:border-box;min-width:0;min-height:34px}' +
-  '.pv_row .pv_sel{width:300px;box-sizing:border-box}' +
+  // 行内值控件：flex 1 + max 300（自适应收缩，宽面板封顶 300），高度钉在 34
+  //（border-box 下 .pv_field 的 min-height:20 会把空只读框压成总高 20）。
+  '.pv_row .pv_fitCell{flex:1 1 0;width:auto;max-width:300px;box-sizing:border-box;min-width:0;min-height:34px}' +
+  '.pv_row .pv_sel{flex:1 1 0;width:auto;max-width:300px;box-sizing:border-box}' +
   // 触发器没写 width（原来靠 min-width:240 定宽），.pv_sel 定宽后必须补 100%，
   // 否则弹层按容器宽、触发器按内容 → 两者右缘差一截（drive 的几何断言会抓到）
   '.pv_row .pv_sel > .pv_selTrigger{width:100%}' +
-  // 按钮/链接不参与压缩：窄行时值列先缩（用户 11-26 报 qwen 的「发现模型」被压成两行、
-  // 「获取密钥」被压成「获取密…」）
+  // 四行统一的尾部槽：按钮槽 + 链接槽（各 80px，右对齐）。
+  // 有内容的放内容、没内容的留空占位——尾部宽度一致，值列才会四行同宽；
+  // 窄面板时 flex 按同一比例压值列，不会出现「密钥框比路由 ID 短一截」
+  //（用户 11-26 报的回归）
+  '.pv_row .pv_rowSlot{flex:0 0 80px;display:inline-flex;align-items:center;justify-content:flex-end}' +
   '.pv_row .pv_action{flex:none;white-space:nowrap}' +
-  '.pv_row .pv_pcLink{flex:0 0 80px;width:80px;white-space:nowrap}' +
   // 模型区外框（零纵向内边距：收起态框=头部行本身，「模型（N）」严格竖向居中；
   // 展开态的底部呼吸感由 .pv_mList / .pv_mEditRow / .pv_me 各自补回——
   // 此前 4px 底 padding 在收起态把头部顶高 1.5px，用户批注文字偏上）

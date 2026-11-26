@@ -390,8 +390,8 @@ check('title 保留完整地址', longCase.title === 'https://token-plan.maas.qw
 check('文本不换行（nowrap）', longCase.whiteSpace === 'nowrap', longCase)
 // 用户 11-26 再批注：进一步缩小地址框，但「查询配置」按钮位置不许动（仍贴行尾）
 check('地址框宽度固定 300（不占满整行）', longCase.urlWidth === 300, longCase)
-// 值列统一 240 后按钮紧跟地址框（不再贴行尾）；「与发现模型左对齐」见 S8
-check('查询配置紧跟地址框', longCase.btnToUrlGap !== null && Math.abs(longCase.btnToUrlGap) <= 12, longCase)
+// 按钮在 80px 槽里右对齐：槽内左空 4px + 行 gap 10 → 离值列 14~16px
+check('查询配置在按钮槽内（离值列 ≤ 20）', longCase.btnToUrlGap !== null && Math.abs(longCase.btnToUrlGap) <= 20, longCase)
 await shot('protocol-long-url.png')
 
 console.log('== S8 行内对齐：密钥/地址/协议值框同宽，查询配置与发现模型左对齐（用户 11-26 批注）')
@@ -531,6 +531,35 @@ check('四行都量到了', gatewayCase.count === 4, gatewayCase)
 check('四个框同样宽（300）', Object.keys(gatewayCase.widths).every((k) => gatewayCase.widths[k] === 300), gatewayCase)
 check('四个框右端对齐', gatewayCase.rightSpread !== null && gatewayCase.rightSpread <= 1, gatewayCase)
 await shot('gateway-align.png')
+
+console.log('== S12 窄面板（583）下四框仍同宽（用户 11-26 报：API 密钥框短一截）')
+// 用户面板宽 583；「发现模型」+「获取密钥」都比宽面板时多占位置，
+// 要确认 flex 收缩不会让密钥行单独变窄。
+await cdp.eval(`(function(){ var r = document.getElementById('root'); if (r !== null) r.style.maxWidth = '583px'; return 'ok' })()`)
+await sleep(400)
+await pickPreset('Z.ai Coding (CN)')
+await sleep(250)
+const narrowWidths = JSON.parse(await cdp.eval(`(function(){
+  var pi = ${PANEL}; if (pi < 0) return JSON.stringify({ panel: false })
+  var panel = document.querySelectorAll('.pv_pc')[pi]
+  var rows = panel.querySelectorAll('.pv_line.pv_row')
+  var want = ['路由 ID', 'API 密钥', 'API 地址', '协议']
+  var out = {}, rights = [], rowW = null
+  for (var i = 0; i < rows.length; i += 1) {
+    var sp = rows[i].querySelector('span')
+    if (sp === null || want.indexOf(sp.textContent) === -1) continue
+    var field = rows[i].querySelector('.pv_field, .pv_selTrigger')
+    if (field === null) continue
+    var r = field.getBoundingClientRect()
+    out[sp.textContent] = Math.round(r.width)
+    rights.push(Math.round(r.right))
+    if (rowW === null) rowW = Math.round(rows[i].getBoundingClientRect().width)
+  }
+  return JSON.stringify({ widths: out, rightSpread: rights.length === 0 ? null : Math.max.apply(null, rights) - Math.min.apply(null, rights), rowWidth: rowW })
+})()`))
+check('窄面板下四框同宽', narrowWidths.rightSpread !== null && narrowWidths.rightSpread <= 1, narrowWidths)
+await shot('narrow-widths.png')
+await cdp.eval(`(function(){ var r = document.getElementById('root'); if (r !== null) r.style.maxWidth = ''; return 'ok' })()`)
 
 console.log('== S9 添加块与 provider 卡片同宽（用户 11-26 批注）')
 const widthCase = JSON.parse(await cdp.eval(`(function(){
