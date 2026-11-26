@@ -389,7 +389,7 @@ check('长地址被截断（scrollWidth > clientWidth）', longCase.clipped === 
 check('title 保留完整地址', longCase.title === 'https://token-plan.maas.qwencloudapi.com/compatible-mode/v1', longCase)
 check('文本不换行（nowrap）', longCase.whiteSpace === 'nowrap', longCase)
 // 用户 11-26 再批注：进一步缩小地址框，但「查询配置」按钮位置不许动（仍贴行尾）
-check('地址框宽度固定 320（不占满整行）', longCase.urlWidth === 320, longCase)
+check('地址框宽度固定 300（不占满整行）', longCase.urlWidth === 300, longCase)
 // 值列统一 240 后按钮紧跟地址框（不再贴行尾）；「与发现模型左对齐」见 S8
 check('查询配置紧跟地址框', longCase.btnToUrlGap !== null && Math.abs(longCase.btnToUrlGap) <= 12, longCase)
 await shot('protocol-long-url.png')
@@ -449,6 +449,55 @@ check('查询配置与发现模型左对齐', alignCase.btnLeftDelta <= 1, align
 // 值列加宽到 320 后，发现模型右缘应贴到「获取密钥」左侧（用户 11-26 批注：别留一大片空白）
 check('发现模型贴着获取密钥（间隙 ≤ 30）', alignCase.linkLeftGap !== null && alignCase.linkLeftGap >= 0 && alignCase.linkLeftGap <= 30, alignCase)
 await shot('row-align.png')
+
+console.log('== S10 窄行：按钮不换行、链接不截断（用户 11-26 报 qwen 的「发现模型」变两行）')
+// 320 固定宽在窄面板里放不下（72+320+按钮+链接 ≈ 558 > 行宽），flex 把按钮压成两行、
+// 链接压成「获取密…」。宽度降到 300，并让按钮/链接不参与压缩（值列先缩并截断）。
+// 视口 override 对固定 max-width 的 #root 不生效，直接压 #root 宽度模拟窄面板。
+await cdp.eval(`(function(){ var r = document.getElementById('root'); if (r !== null) r.style.maxWidth = '560px'; return 'ok' })()`)
+await sleep(400)
+const narrowCase = JSON.parse(await cdp.eval(`(function(){
+  var pi = ${PANEL}; if (pi < 0) return JSON.stringify({ panel: false })
+  var panel = document.querySelectorAll('.pv_pc')[pi]
+  var rows = panel.querySelectorAll('.pv_line.pv_row')
+  function rowOf(label) {
+    for (var i = 0; i < rows.length; i += 1) {
+      var sp = rows[i].querySelector('span')
+      if (sp !== null && sp.textContent === label) return rows[i]
+    }
+    return null
+  }
+  function btnOf(row, text) {
+    if (row === null) return null
+    var bs = row.querySelectorAll('button')
+    for (var j = 0; j < bs.length; j += 1) if (bs[j].textContent === text) return bs[j]
+    return null
+  }
+  var keyRow = rowOf('API 密钥'), urlRow = rowOf('API 地址')
+  var discover = btnOf(keyRow, '发现模型')
+  var query = btnOf(urlRow, '查询配置')
+  var link = panel.querySelector('a.pv_pcLink')
+  var urlRo = urlRow === null ? null : urlRow.querySelector('span.pv_ro')
+  if (discover === null || query === null || link === null || urlRo === null || keyRow === null) {
+    return JSON.stringify({ found: false })
+  }
+  var kr = keyRow.getBoundingClientRect(), dr = discover.getBoundingClientRect()
+  var qr = query.getBoundingClientRect(), ur = urlRo.getBoundingClientRect()
+  return JSON.stringify({
+    found: true,
+    rowWidth: Math.round(kr.width),
+    discoverHeight: Math.round(dr.height),
+    discoverSingleLine: dr.height <= 40,
+    linkTruncated: link.scrollWidth > link.clientWidth + 1,
+    urlWidth: Math.round(ur.width),
+    btnLeftDelta: Math.round(Math.abs(qr.left - dr.left)),
+  })
+})()`))
+check('窄视口下按钮保持单行（不换行）', narrowCase.found === true && narrowCase.discoverSingleLine === true, narrowCase)
+check('「获取密钥」链接不被截断', narrowCase.found === true && narrowCase.linkTruncated === false, narrowCase)
+check('窄行下两个按钮仍左对齐', narrowCase.found === true && narrowCase.btnLeftDelta <= 1, narrowCase)
+await shot('row-narrow.png')
+await cdp.eval(`(function(){ var r = document.getElementById('root'); if (r !== null) r.style.maxWidth = ''; return 'ok' })()`)
 
 console.log('== S9 添加块与 provider 卡片同宽（用户 11-26 批注）')
 const widthCase = JSON.parse(await cdp.eval(`(function(){
