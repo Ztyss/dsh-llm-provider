@@ -1164,6 +1164,9 @@ function AddProviderPanel(props: AddProviderPanelProps) {
           // 目录里既然只有它，写不写 api 解析结果相同，而写死只会丢掉目录 provider 复用）。
           // 数据未就绪（老宿主没带 apiGroups）时才退回「默认」并挂 title 说明。
           if (choice.mode === 'readonly') {
+            // 还没选供应商：协议无从谈，空格子就行——别显示「默认（跟随模型）」，
+            // 那会让人以为协议已经定了（用户 11-26 报的就是它）。
+            if (pickedPreset === undefined) return roField('')
             var readonlyText = choice.apis.length === 1 ? providerApiLabel(choice.apis[0]) : t('prov.followCatalog')
             return choice.pending === true
               ? react.createElement(
