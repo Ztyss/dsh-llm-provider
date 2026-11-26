@@ -183,11 +183,11 @@ var css =
   // justify-self:start 让它留在值列左侧，「查询配置」按钮仍在第三列（行尾）位置不动
   //（用户 11-26 批注：进一步缩小地址框，查询配置位置也不要动）
   '.pv_field.pv_urlRo{display:block;width:240px;min-width:0;max-width:100%;justify-self:start;' +
-  'box-sizing:border-box;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;line-height:20px}' +
-  // 行内值控件统一 240（border-box）：密钥框、协议只读框、协议下拉——宽度一致后
-  // 紧跟其后的按钮才会左对齐（用户 11-26 批注：查询配置要和发现模型对齐、
-  // 协议框要和 API 地址对齐）
-  '.pv_row .pv_fit240{width:240px;box-sizing:border-box;min-width:0}' +
+  'box-sizing:border-box;min-height:34px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;line-height:20px}' +
+  // 行内值控件统一 240（border-box）＋ 高度钉在 34（20 行高 + 12 内边距 + 2 边框）：
+  // 只加 border-box 会把 .pv_field 的 min-height:20（内容盒语义）压成总高 20，
+  // 空只读框因此塌成 14~20px（用户 11-26 报：竖向被压缩、框线看着不对）
+  '.pv_row .pv_fit240{width:240px;box-sizing:border-box;min-width:0;min-height:34px}' +
   '.pv_row .pv_sel{width:240px;box-sizing:border-box}' +
   // 模型区外框（零纵向内边距：收起态框=头部行本身，「模型（N）」严格竖向居中；
   // 展开态的底部呼吸感由 .pv_mList / .pv_mEditRow / .pv_me 各自补回——
