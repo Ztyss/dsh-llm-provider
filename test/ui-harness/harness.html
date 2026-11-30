@@ -105,7 +105,11 @@
     // opencode-go 在真实目录里是 4 种协议（夹具的 MODELS 只挑了几条，协议列单独钉住），
     // 否则「只有多协议家才标未收录」这条规则在夹具里测不出来
     protocols['opencode-go'] = ['anthropic-messages', 'google-generative-ai', 'openai-completions', 'openai-responses']
-    if (/[?&]hostMissing=1/.test(String(location.search)) && catalog['opencode-go'] !== undefined) {
+    // ?hostMissing=1：宿主目录缺 deepseek-flash（路由写了 api → 只该标徽章、允许保存）；
+    // ?hostMissingNoApi=1：同上且路由没写 api —— 这才是宿主会拒「needs an api」的场景。
+    var missingSearch = String(location.search)
+    if ((/[?&]hostMissing=1/.test(missingSearch) || /[?&]hostMissingNoApi=1/.test(missingSearch))
+      && catalog['opencode-go'] !== undefined) {
       catalog['opencode-go'] = catalog['opencode-go'].filter(function (id) { return id !== 'deepseek-flash' })
     }
     if (/[?&]hostMissingSingle=1/.test(String(location.search)) && catalog['zai-coding-cn'] !== undefined) {
@@ -290,6 +294,13 @@
         { id: 'mystery-provider', displayName: 'Mystery', kind: 'unknown-provider', authConfigured: true,
           apiKeyEnv: 'MYSTERY_API_KEY', deletable: true, fetchedAt: new Date().toISOString() },
       )
+    }
+    // ?hostMissingNoApi=1：把 opencode-go 的 api 从快照里去掉，模拟「路由没写协议」——
+    // 只有这种路由，宿主才会拒绝目录外模型（needs an api）。
+    if (/[?&]hostMissingNoApi=1/.test(String(location.search))) {
+      for (var ha = 0; ha < PLAN.accounts.length; ha += 1) {
+        if (PLAN.accounts[ha].id === 'opencode-go') delete PLAN.accounts[ha].api
+      }
     }
     // ?foreignNoApi=1：追加一条「目录外且没写 api」的自定义路由——协议必须给下拉，
     // 不能退化成只读「默认（跟随模型）」（用户 11-30 批注：自定义 provider 没有跟随对象）

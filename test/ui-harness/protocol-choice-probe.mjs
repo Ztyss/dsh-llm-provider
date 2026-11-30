@@ -599,9 +599,10 @@ const widthCase = JSON.parse(await cdp.eval(`(function(){
 check('添加面板与卡片同宽', widthCase.found === true && Math.abs(widthCase.panelWidth - widthCase.cardWidth) <= 1, widthCase)
 check('两者左缘对齐', widthCase.found === true && Math.abs(widthCase.panelLeft - widthCase.cardLeft) <= 1, widthCase)
 
-console.log('== S13 保存前校验：模型不在 DSH 内置 pi-ai 目录中 → 拦下并说明（用户 11-26 批注）')
-// 夹具 ?hostMissing=1 把 opencode-go 的 deepseek-flash 从宿主目录里删掉（模拟版本差）。
-// 勾一个别的模型制造改动后保存：payload 里含 deepseek-flash → 必须被拦，且不发 set-models。
+console.log('== S13a 目录外模型 + 路由写了 api：只标徽章、允许保存（用户 11-30 批注）')
+// 夹具 ?hostMissing=1：opencode-go 的 deepseek-flash 不在宿主目录，但路由写了 api——
+// 宿主按 `request.api ?? base?.api ?? routeApi` 能物化它（provider 级 baseUrl 也从目录来），
+// 所以这里只该标「DSH 未收录」，不拦保存、不显示报错。
 await cdp.send('Page.navigate', { url: 'file:///' + join(here, 'harness.html').replace(/\\/g, '/') + '?hostMissing=1' })
 await sleep(1200)
 if (await cdp.eval('window.__ready === true') !== true) throw new Error('harness not ready (hostMissing)')
@@ -636,6 +637,68 @@ const miss = JSON.parse(missBadge)
 check('候选项标出「DSH 未收录」', miss.found === true, miss)
 // 徽章的悬浮说明要讲清「怎么补救」（用户 11-30 批注）
 check('徽章说明提到需要显式选择协议', miss.title.indexOf('显式选择协议') !== -1, miss)
+// 路由写了 api：目录外模型也能被宿主物化 → 只标徽章，不拦保存、不显示报错
+const apiPresent = JSON.parse(await cdp.eval(`(function(){
+  var b = Array.from(document.querySelectorAll('.pv_meActs button')).find(function (x) { return x.textContent === '保存' })
+  var note = document.querySelector('.pv_me .plan_badText')
+  return JSON.stringify({
+    found: b !== undefined,
+    disabled: b === undefined ? null : b.disabled,
+    errorText: note === null ? '' : note.textContent,
+  })
+})()`))
+check('路由写了 api 时保存按钮可点', apiPresent.found === true && apiPresent.disabled !== true, apiPresent)
+check('路由写了 api 时不显示未收录报错', apiPresent.errorText === '', apiPresent)
+await cdp.eval('delete window.__lastSetModels')
+await cdp.eval(`(function(){
+  var b = Array.from(document.querySelectorAll('.pv_meActs button')).find(function (x) { return x.textContent === '保存' })
+  b.click()
+  return 'ok'
+})()`)
+await sleep(700)
+const withApiSaved = JSON.parse(await cdp.eval(`(function(){
+  return JSON.stringify({ setModels: window.__lastSetModels === undefined ? null : window.__lastSetModels })
+})()`))
+check('路由写了 api 时保存真的发出（未收录模型照常写入）', withApiSaved.setModels !== null, withApiSaved)
+check('保存内容包含那个目录外模型', JSON.stringify(withApiSaved.setModels || {}).indexOf('deepseek-flash') !== -1, withApiSaved)
+await shot('host-catalog-guard-with-api.png')
+
+console.log('== S13b 目录外模型 + 路由没写 api：禁用保存并常驻说明（用户 11-30 批注）')
+// 夹具 ?hostMissingNoApi=1：同上但把 opencode-go 的 api 删掉——只有这种路由宿主会拒
+// 「needs an api」，界面才该拦。
+await cdp.send('Page.navigate', { url: 'file:///' + join(here, 'harness.html').replace(/\\/g, '/') + '?hostMissingNoApi=1' })
+await sleep(1200)
+if (await cdp.eval('window.__ready === true') !== true) throw new Error('harness not ready (hostMissingNoApi)')
+await cdp.eval(`document.querySelector('.pv_pc .pv_pcHead').click()`)
+await sleep(350)
+await cdp.eval(`document.querySelector('.pv_pc .pv_mHead').click()`)
+await sleep(350)
+await cdp.eval(`(function(){
+  var b = Array.from(document.querySelectorAll('button')).find(function (x) { return x.textContent === '编辑模型' })
+  if (b === undefined) throw new Error('编辑模型按钮缺失')
+  b.click()
+  return 'ok'
+})()`)
+for (let i = 0; i < 20; i += 1) {
+  if (await cdp.eval('document.querySelectorAll(".pv_meRow").length > 0') === true) break
+  await sleep(150)
+}
+await sleep(250)
+const blockedState = JSON.parse(await cdp.eval(`(function(){
+  var b = Array.from(document.querySelectorAll('.pv_meActs button')).find(function (x) { return x.textContent === '保存' })
+  var note = document.querySelector('.pv_me .plan_badText')
+  return JSON.stringify({
+    found: b !== undefined,
+    disabled: b === undefined ? null : b.disabled,
+    title: b === undefined ? '' : (b.getAttribute('title') || ''),
+    errorText: note === null ? '' : note.textContent,
+  })
+})()`))
+check('没写 api 时未收录模型勾着 → 保存按钮禁用', blockedState.found === true && blockedState.disabled === true, blockedState)
+check('按钮 title 说明为什么不能保存', blockedState.title.indexOf('未收录') !== -1, blockedState)
+check('不用点保存就显示未收录提示', blockedState.errorText.indexOf('不在 DSH 内置 pi-ai 目录中') !== -1, blockedState)
+check('提示里不推荐替代 id', blockedState.errorText.indexOf('当前可用') === -1, blockedState)
+// 先勾一个能存的模型（取消未收录那个之后清单不能空）
 await cdp.eval(`(function(){
   var rows = Array.from(document.querySelectorAll('.pv_meRow'))
   for (var i = 0; i < rows.length; i += 1) {
@@ -649,25 +712,75 @@ await cdp.eval(`(function(){
   return 'not-found'
 })()`)
 await sleep(300)
+await cdp.eval(`(function(){
+  var rows = Array.from(document.querySelectorAll('.pv_meRow'))
+  for (var i = 0; i < rows.length; i += 1) {
+    var id = (rows[i].querySelector('.pv_mId') || {}).textContent
+    if (id === 'deepseek-flash') {
+      var c = rows[i].querySelector('.pv_meCheck')
+      if (c !== null && c.checked === true) c.click()
+      return 'unchecked'
+    }
+  }
+  return 'not-found'
+})()`)
+await sleep(300)
+const unblocked = JSON.parse(await cdp.eval(`(function(){
+  var b = Array.from(document.querySelectorAll('.pv_meActs button')).find(function (x) { return x.textContent === '保存' })
+  var note = document.querySelector('.pv_me .plan_badText')
+  return JSON.stringify({ disabled: b === undefined ? null : b.disabled, errorText: note === null ? '' : note.textContent })
+})()`))
+check('取消勾选未收录模型后按钮恢复可点', unblocked.disabled === false && unblocked.errorText === '', unblocked)
 await cdp.eval('delete window.__lastSetModels')
 await cdp.eval(`(function(){
   var b = Array.from(document.querySelectorAll('.pv_meActs button')).find(function (x) { return x.textContent === '保存' })
-  if (b === undefined) throw new Error('保存按钮缺失')
   b.click()
   return 'ok'
 })()`)
-await sleep(600)
+await sleep(700)
 const hostGuard = JSON.parse(await cdp.eval(`(function(){
-  var box = document.querySelector('.pv_me')
-  return JSON.stringify({
-    text: box === null ? '' : box.textContent,
-    setModels: window.__lastSetModels === undefined ? null : window.__lastSetModels,
-  })
+  return JSON.stringify({ setModels: window.__lastSetModels === undefined ? null : window.__lastSetModels })
 })()`))
-check('拦下并说明「不在 DSH 内置 pi-ai 目录中」', hostGuard.text.indexOf('不在 DSH 内置 pi-ai 目录中') !== -1, hostGuard)
-check('提示里不推荐替代 id', hostGuard.text.indexOf('当前可用') === -1, hostGuard)
-check('没有发出 set-models 请求', hostGuard.setModels === null, hostGuard === null ? {} : { setModels: hostGuard.setModels })
+check('取消勾选后保存真的发出（不再卡住）', hostGuard.setModels !== null, hostGuard)
 await shot('host-catalog-guard.png')
+
+console.log('== S13c 卡片协议改回「跟随模型」+ 目录外模型：保存前拦下并给可见提示（用户 11-30 批注）')
+// 该路由已写 api，改回「跟随模型」等于删掉 api：目录外模型没有条目可回退，宿主必然拒绝。
+// 必须前置拦下并给**看得见**的提示（原来错误落在页面底部，看起来像「点了没反应」）。
+await cdp.send('Page.navigate', { url: 'file:///' + join(here, 'harness.html').replace(/\\/g, '/') + '?hostMissing=1' })
+await sleep(1200)
+if (await cdp.eval('window.__ready === true') !== true) throw new Error('harness not ready (s13c)')
+await cdp.eval(`document.querySelector('.pv_pc .pv_pcHead').click()`)
+await sleep(350)
+await cdp.eval(`(function(){
+  var trig = document.querySelector('.pv_pc .pv_line.pv_row .pv_selTrigger')
+  if (trig === null) throw new Error('协议下拉缺失')
+  trig.click()
+  return 'ok'
+})()`)
+await sleep(250)
+await cdp.eval(`(function(){
+  var opts = document.querySelectorAll('.pv_selMenu .pv_selOption')
+  for (var i = 0; i < opts.length; i += 1) {
+    if (opts[i].textContent.indexOf('默认（跟随模型）') !== -1) { opts[i].click(); return 'picked' }
+  }
+  throw new Error('默认项缺失')
+})()`)
+await sleep(350)
+const saveEditBtn = JSON.parse(await cdp.eval(`(function(){
+  var b = Array.from(document.querySelectorAll('.pv_editActs button')).find(function (x) { return x.textContent === '保存修改' })
+  return JSON.stringify({ found: b !== undefined })
+})()`))
+check('改回跟随模型后出现「保存修改」', saveEditBtn.found === true, saveEditBtn)
+await cdp.eval(`(function(){
+  var b = Array.from(document.querySelectorAll('.pv_editActs button')).find(function (x) { return x.textContent === '保存修改' })
+  if (b !== undefined) b.click()
+  return 'ok'
+})()`)
+await sleep(700)
+const guardText = await cdp.eval(`document.body.textContent || ''`)
+check('拦下并提示「这条路由含目录外模型」', guardText.indexOf('这条路由含目录外模型') !== -1, {})
+await shot('card-protocol-follow-guard.png')
 
 console.log('== S14 单协议家（zai）不标「DSH 未收录」，保存也不拦（用户 11-30 批注）')
 // 夹具 ?hostMissingSingle=1 把 zai 的 glm-5.3-flash 从宿主目录删掉；zai 是单协议家，

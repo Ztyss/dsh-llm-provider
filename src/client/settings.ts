@@ -2283,10 +2283,12 @@ function ModelListEditor(props: {
   }
 
   function submit(models: DeclaredModel[], done: string) {
-    // 宿主内置 pi-ai 不认识的 id 存不进去（官方 llm-pi-ai 的目录解析会直接拒绝），
-    // 先拦下并只说明「未收录、不可用」——不推荐替代 id（那不是同一个模型，用户 11-26 批注）。
-    // 只对**多协议**家拦：单协议家宿主用唯一协议兜底，自定义模型能正常存（用户 11-30 批注）。
-    var unknownModels = isMultiProtocolHost(account.id, hostProtocolsOf())
+    // 宿主解析协议是 `request.api ?? base?.api ?? routeApi`：路由**显式写了 api** 时目录外模型
+    // 也拿得到协议（baseUrl 走 provider 级目录），保存能过——那时只该标徽章，不该拦
+    // （用户 11-30 批注：选了 chat 协议后仍禁止保存是错的）。只有没写 api 才拦。
+    // 单协议家不拦：宿主用唯一协议兜底，自定义模型能正常存。
+    var routeApiMissing = typeof account.api !== 'string' || account.api === ''
+    var unknownModels = routeApiMissing && isMultiProtocolHost(account.id, hostProtocolsOf())
       ? modelsNotInHostCatalog(
           account.id,
           models.map(function (m: DeclaredModel) { return m.id }),
@@ -2724,6 +2726,19 @@ function ModelListEditor(props: {
     )
   })()
 
+  // 未收录模型还勾着就禁用保存并常驻说明（用户 11-30 报：拦下后点保存毫无反应，看着像按钮坏了）。
+  // 只在**路由没写 api** 时拦：写了 api 宿主就能物化目录外模型，这时只该标徽章、允许保存
+  //（用户 11-30 批注）。单协议家同理不拦（宿主用唯一协议兜底）。
+  var routeApiMissing = typeof account.api !== 'string' || account.api === ''
+  var blockedIds = routeApiMissing && isMultiProtocolHost(account.id, hostProtocolsOf())
+    ? modelsNotInHostCatalog(
+        account.id,
+        rows.filter(function (r: ModelEditRow) { return r.enabled === true }).map(function (r: ModelEditRow) { return r.id }),
+        hostCatalogOf(),
+      )
+    : []
+  var hostError = blockedIds.length === 0 ? null : tf('prov.modelNotInHost', { ids: blockedIds.join('、') })
+
   return react.createElement(
     'div',
     { className: 'pv_me' },
@@ -2767,8 +2782,8 @@ function ModelListEditor(props: {
         type: 'button',
         className: 'pv_action',
         style: { marginLeft: 'auto' },
-        disabled: busy,
-        title: '把草稿里的勾选与增删一次性写入 settings.yaml',
+        disabled: busy || blockedIds.length > 0,
+        title: blockedIds.length > 0 ? t('prov.saveBlockedByHost') : '把草稿里的勾选与增删一次性写入 settings.yaml',
         onClick: function () {
           setError(null)
           var models = payload()
@@ -2779,7 +2794,9 @@ function ModelListEditor(props: {
     ),
     formEl,
     availEl,
-    error === null ? null : react.createElement('div', { className: 'plan_note plan_badText' }, error),
+    (error !== null ? error : hostError) === null
+      ? null
+      : react.createElement('div', { className: 'plan_note plan_badText' }, error !== null ? error : hostError),
   )
 }
 
@@ -3424,19 +3441,16 @@ export function ProviderSettingsSection() {
       return
     }
     // 「跟随目录」+ 目录外模型 = 宿主解析不到协议（没有目录条目可回退），保存必失败。
-    // 前置拦下，别等宿主拒绝（用户 11-25 决定）。目录索引还没加载时不判——
-    // 空集合会把整条清单误判成「目录外」。
-    var knownCatalogIds = new Set<string>()
-    if (detailsById !== undefined && detailsById !== null) {
-      for (var knownKey in detailsById) {
-        var knownDetail = detailsById[knownKey]
-        if (knownDetail !== undefined && knownDetail !== null && typeof knownDetail.id === 'string' && knownDetail.id !== '') {
-          knownCatalogIds.add(knownDetail.id)
-        }
-      }
-    }
+    // 前置拦下，别等宿主拒绝（用户 11-25 决定）。判据必须是**宿主目录里该家的 id**——
+    // 用 detailsById 会把路由自己声明的目录外模型也算进来，等于永远不拦（用户 11-30 报：
+    // 选「跟随模型」后点保存既无反应也无报错，就是这条漏判后宿主拒绝、错误又落在页面底部）。
+    var hostIdsOfProvider = typeof hostCatalogOf() === 'object' && hostCatalogOf() !== null
+      ? (hostCatalogOf() as Record<string, string[]>)[account.id]
+      : undefined
+    var knownCatalogIds = new Set<string>(Array.isArray(hostIdsOfProvider) ? hostIdsOfProvider : [])
     if (knownCatalogIds.size > 0 && needsExplicitApi(account.models, String(form.api ?? ''), knownCatalogIds)) {
       setNote(t('prov.apiRequiredForUnlisted'))
+      showToast(t('prov.apiRequiredForUnlisted'), false)
       return
     }
     var ops = providerEditSaveOps(account.id, form, origin)
@@ -3447,8 +3461,8 @@ export function ProviderSettingsSection() {
     setEditBusy(function (prev: AnyRecord) { return withKey(prev, account.id, true) })
     apiCall('settings/mutate', { ns: 'llm-pi-ai', ops: ops })
       .then(function () {
-        setNote(tf('edit.saved', { id: account.id }))
-        // 丢弃草稿：字段回落到刷新后的 route 快照，没有改动 → 保存按钮自动隐藏
+        // 成功不再写页面级提示（用户 11-30 批注：顶部那行「已更新 …」删掉）——
+        // 草稿一丢、字段回落到刷新后的快照，本身就是保存成功的表现。
         setEditForms(function (prev: AnyRecord) {
           var next: AnyRecord = {}
           for (var key in prev) if (key !== account.id) next[key] = prev[key]
@@ -3460,7 +3474,10 @@ export function ProviderSettingsSection() {
         refresh(true)
       })
       .catch(function (cause) {
-        setNote(tf('toast.updateFailed', { reason: cause && cause.message ? cause.message : cause }))
+        var reason = cause && cause.message ? cause.message : cause
+        setNote(tf('toast.updateFailed', { reason: reason }))
+        // 页面底部的 note 容易被当成「没反应」：同一句话再弹一次 toast（用户 11-30 报）
+        showToast('✗ ' + tf('toast.updateFailed', { reason: reason }), false)
       })
       .then(function () {
         setEditBusy(function (prev: AnyRecord) { return withKey(prev, account.id, false) })
