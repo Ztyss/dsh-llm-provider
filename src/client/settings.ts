@@ -26,11 +26,12 @@ import {
   catalogCandidatesOf,
   pruneDeclaredDetails,
   hostCatalogOf,
+  hostProtocolsOf,
 } from './data.js'
 import { balanceTotalOf, dotClass, formatContext, fuzzyMatch, headlineChips, linkTextOf, relativeTime, resetCountdownText, shortName, toneColor, worstPercent } from './format.js'
 import { caretSvg, checkSvg } from './icons.js'
 import { t, tf } from './i18n.js'
-import { addModelRow, buildModelEditor, modelListPayload, modelsNotInHostCatalog, patchModelRow, validateModelRows } from './model-editor.js'
+import { addModelRow, buildModelEditor, isMultiProtocolHost, modelListPayload, modelsNotInHostCatalog, patchModelRow, validateModelRows } from './model-editor.js'
 import type { ModelEditorRow, ModelEditorState } from './model-editor.js'
 import { PROVIDER_API_OPTIONS, apiChoiceOf, baseURLForApi, isProviderEditDirty, needsExplicitApi, providerApiLabel, providerEditForm, providerEditSaveOps, validateProviderEdit } from './provider-edit.js'
 import type { ProviderEditForm } from './provider-edit.js'
@@ -1808,10 +1809,14 @@ export function buildEditRows(
   catalog: CatalogModel[],
   details: Record<string, ModelDetail> | undefined | null,
   hostCatalog?: Record<string, string[]> | undefined,
+  hostProtocols?: Record<string, string[]> | undefined,
 ): ModelEditRow[] {
   var declared = Array.isArray(account.models) ? account.models : []
   var followingCatalog = declared.length === 0
   var hostIds = hostCatalog !== undefined && hostCatalog !== null ? hostCatalog[account.id] : undefined
+  // 只有多协议家才会「目录外模型确定不了协议」：单协议家宿主用唯一协议兜底，自定义模型能存。
+  // 所以「DSH 未收录」只在多协议家标（用户 11-30 批注）。
+  var multiProtocolHost = isMultiProtocolHost(account.id, hostProtocols)
   var rows: ModelEditRow[] = []
   var seen: AnyRecord = {}
   function add(id: string, name: string, detail: ModelDetail | undefined, entry: DeclaredModel | undefined, inCatalog: boolean) {
@@ -1821,8 +1826,8 @@ export function buildEditRows(
     rows.push({
       id: id,
       name: name,
-      // 宿主目录里查不到这个 id：界面上标「DSH 未收录」（保存会被官方校验拒）
-      hostMissing: Array.isArray(hostIds) && hostIds.indexOf(id) === -1,
+      // 多协议家 + 宿主目录里查不到这个 id：标「DSH 未收录」（保存会被官方校验拒）
+      hostMissing: multiProtocolHost && Array.isArray(hostIds) && hostIds.indexOf(id) === -1,
       // 勾选 = 当前真正生效的模型：
       //   声明过的条目（第一来源）恒勾；
       //   配了 models（自定义清单）→ 其余行只勾声明过的；
@@ -2042,7 +2047,7 @@ function ModelListEditor(props: {
   var draftState = react.useState(null)
   var draft = draftState[0] as ModelEditRow[] | null
   var setDraft = draftState[1] as (next: ModelEditRow[]) => void
-  var rows = draft === null ? buildEditRows(account, props.catalog, props.details, hostCatalogOf()) : draft
+  var rows = draft === null ? buildEditRows(account, props.catalog, props.details, hostCatalogOf(), hostProtocolsOf()) : draft
   var busyState = react.useState(false)
   var busy = busyState[0] as boolean
   var setBusy = busyState[1] as (next: boolean) => void
@@ -2268,11 +2273,14 @@ function ModelListEditor(props: {
   function submit(models: DeclaredModel[], done: string) {
     // 宿主内置 pi-ai 不认识的 id 存不进去（官方 llm-pi-ai 的目录解析会直接拒绝），
     // 先拦下并只说明「未收录、不可用」——不推荐替代 id（那不是同一个模型，用户 11-26 批注）。
-    var unknownModels = modelsNotInHostCatalog(
-      account.id,
-      models.map(function (m: DeclaredModel) { return m.id }),
-      hostCatalogOf(),
-    )
+    // 只对**多协议**家拦：单协议家宿主用唯一协议兜底，自定义模型能正常存（用户 11-30 批注）。
+    var unknownModels = isMultiProtocolHost(account.id, hostProtocolsOf())
+      ? modelsNotInHostCatalog(
+          account.id,
+          models.map(function (m: DeclaredModel) { return m.id }),
+          hostCatalogOf(),
+        )
+      : []
     if (unknownModels.length > 0) {
       setError(tf('prov.modelNotInHost', { ids: unknownModels.join('、') }))
       return
