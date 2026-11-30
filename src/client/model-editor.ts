@@ -208,6 +208,21 @@ function numericField(text: string): number | undefined | 'invalid' {
  * @param rows - 编辑器里的行（只取勾选的）。
  */
 /**
+ * 宿主目录里这家是不是**多协议**（出现过不止一种 wire 协议）。
+ *
+ * 只有多协议家才有「目录外模型确定不了协议」的问题：单协议家宿主会用
+ * `sharedCatalogApi()` 那个唯一协议兜底，自定义模型能正常保存。所以「DSH 未收录」
+ * 徽章与保存拦截都只对多协议家生效（用户 11-30 批注）。
+ * @param providerId - 路由 id。
+ * @param hostProtocols - 宿主目录里每家的协议列表；undefined = 没拿到，一律按单协议处理。
+ */
+export function isMultiProtocolHost(providerId: string, hostProtocols: Record<string, string[]> | undefined): boolean {
+  if (hostProtocols === undefined || hostProtocols === null) return false
+  const list = hostProtocols[providerId]
+  return Array.isArray(list) && list.length > 1
+}
+
+/**
  * 这些模型 id 里哪些**不在宿主内置 pi-ai 目录**中。
  *
  * 宿主（DSH 内置 pi-ai，官方 `llm-pi-ai` 保存校验时用它）与插件的桥接副本可能差几个

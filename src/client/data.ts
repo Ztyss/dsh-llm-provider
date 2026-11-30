@@ -112,10 +112,17 @@ export function detailKeyOf(provider: string, id: string): string {
  * 界面上的候选来自桥接目录，宿主不认识的 id 存不进去。undefined = 没拿到（跳过校验）。
  */
 var hostCatalogCache: Record<string, string[]> | undefined
+/** 宿主目录里每家出现过哪些协议：只有一个协议时，目录外模型也能被兜底，不该标「未收录」。 */
+var hostProtocolsCache: Record<string, string[]> | undefined
 
 /** 最近一次 `/provider/models` 带回的宿主目录。 */
 export function hostCatalogOf(): Record<string, string[]> | undefined {
   return hostCatalogCache
+}
+
+/** 最近一次带回的「宿主目录里每家的协议列表」。 */
+export function hostProtocolsOf(): Record<string, string[]> | undefined {
+  return hostProtocolsCache
 }
 
 /**
@@ -127,9 +134,12 @@ export function loadModelDetailMap(): Promise<Record<string, ModelDetail>> {
   return getJson('/provider/models').then(function (payload) {
     var map: Record<string, ModelDetail> = {}
     if (payload === null || payload === undefined || !Array.isArray(payload.models)) return map
-    // 宿主内置 pi-ai 的目录（provider → id[]）：保存前校验用（老宿主不带这个字段）
+    // 宿主内置 pi-ai 的目录（provider → id[]）与每家的协议列表：保存前校验用（老宿主不带）
     hostCatalogCache = payload.hostCatalog !== null && payload.hostCatalog !== undefined && typeof payload.hostCatalog === 'object'
       ? payload.hostCatalog
+      : undefined
+    hostProtocolsCache = payload.hostProtocols !== null && payload.hostProtocols !== undefined && typeof payload.hostProtocols === 'object'
+      ? payload.hostProtocols
       : undefined
     for (var i = 0; i < payload.models.length; i += 1) {
       var detail = payload.models[i]

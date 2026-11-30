@@ -657,21 +657,29 @@ export function apply(ctx: PluginContext, config: unknown): void {
    * 做保存前拦截，给出「未收录、不可用」的明确提示。
    * 定位不到宿主 pi-ai 时返回 undefined（客户端跳过校验，不误伤）。
    */
-  let hostCatalogCache: { at: number; value: Record<string, string[]> | undefined } | undefined
-  const hostCatalog = (): Record<string, string[]> | undefined => {
+  let hostCatalogCache: { at: number; value: { catalog: Record<string, string[]>; protocols: Record<string, string[]> } | undefined } | undefined
+  const hostCatalog = (): { catalog: Record<string, string[]>; protocols: Record<string, string[]> } | undefined => {
     if (hostCatalogCache !== undefined && Date.now() - hostCatalogCache.at <= 60_000) return hostCatalogCache.value
-    let value: Record<string, string[]> | undefined
+    let value: { catalog: Record<string, string[]>; protocols: Record<string, string[]> } | undefined
     try {
       const root = hostPiAiRoot()
       if (root !== undefined) {
-        value = {}
+        const catalog: Record<string, string[]> = {}
+        const protocols: Record<string, string[]> = {}
         for (const detail of loadModelDetails(root)) {
           if (typeof detail.provider !== 'string' || detail.provider === '') continue
           if (typeof detail.id !== 'string' || detail.id === '') continue
-          const list = value[detail.provider] ?? []
-          list.push(detail.id)
-          value[detail.provider] = list
+          const ids = catalog[detail.provider] ?? []
+          ids.push(detail.id)
+          catalog[detail.provider] = ids
+          // 这家在宿主目录里出现过哪些协议：**只有一个**时目录外的模型也能被
+          // `routeApi` 兜底（官方 sharedCatalogApi），不该再标「未收录」
+          const apis = protocols[detail.provider] ?? []
+          const api = typeof detail.api === 'string' ? detail.api : ''
+          if (api !== '' && apis.indexOf(api) === -1) apis.push(api)
+          protocols[detail.provider] = apis
         }
+        value = { catalog, protocols }
       }
     } catch (error) {
       logger?.warn?.(`宿主 pi-ai 目录读取失败（跳过保存前校验）：${messageOf(error)}`)
@@ -712,7 +720,13 @@ export function apply(ctx: PluginContext, config: unknown): void {
             }
             modelDetailsCache = { at: Date.now(), value }
           }
-          json(res, 200, { models: modelDetailsCache.value, fetchedAt: new Date().toISOString(), hostCatalog: hostCatalog() })
+          const hostInfo = hostCatalog()
+          json(res, 200, {
+            models: modelDetailsCache.value,
+            fetchedAt: new Date().toISOString(),
+            hostCatalog: hostInfo === undefined ? undefined : hostInfo.catalog,
+            hostProtocols: hostInfo === undefined ? undefined : hostInfo.protocols,
+          })
         })()
       },
     }),

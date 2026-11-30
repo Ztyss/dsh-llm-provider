@@ -50,12 +50,13 @@ const {
   isDefaultCatalogEquivalent,
   modelListPayload,
   modelsNotInHostCatalog,
+  isMultiProtocolHost,
   patchModelRow,
   payloadFromRows,
   resolveAddDefaults,
   validateModelRows,
 } = moduleExports
-for (const [name, fn] of Object.entries({ addModelRow, addRowsFromAvailable, availableModelRows, buildEditRows, buildModelEditor, filterAvailableModels, isDefaultCatalogEquivalent, modelListPayload, modelsNotInHostCatalog, patchModelRow, payloadFromRows, resolveAddDefaults, validateModelRows })) {
+for (const [name, fn] of Object.entries({ addModelRow, addRowsFromAvailable, availableModelRows, buildEditRows, buildModelEditor, filterAvailableModels, isDefaultCatalogEquivalent, modelListPayload, modelsNotInHostCatalog, isMultiProtocolHost, patchModelRow, payloadFromRows, resolveAddDefaults, validateModelRows })) {
   if (typeof fn !== 'function') {
     console.error(`lib/client.js 没有导出 ${name}（先 npm run build，并确认 src/client/index.ts 的导出名单）`)
     process.exit(2)
@@ -434,20 +435,32 @@ check('官方路由的裸 id 声明保持裸 {id}（参数以上游目录为准�
   check('空 id 跳过', modelsNotInHostCatalog('opencode-go', [''], host).length === 0)
 }
 // ---- 宿主目录标注（buildEditRows 的 hostMissing）----
-// 宿主内置 pi-ai 与插件的桥接副本可能差几个版本：候选行要标出「DSH 未收录」，
-// 免得勾选保存后才发现被官方校验拒（用户 11-26 批注）。
+// 只有**多协议**家才标：单协议家宿主用唯一协议兜底，自定义模型能正常保存（用户 11-30 批注）。
 {
   const account = { id: 'opencode-go', deletable: true, models: [{ id: 'deepseek-flash' }, { id: 'gemini-4-argon' }] }
   const hostCatalog = { 'opencode-go': ['deepseek-flash'] }
-  const rows = buildEditRows(account, [], undefined, hostCatalog)
+  const multiProtocols = { 'opencode-go': ['openai-completions', 'google-generative-ai'] }
+  const rows = buildEditRows(account, [], undefined, hostCatalog, multiProtocols)
   const byId = {}
   for (const r of rows) byId[r.id] = r
   check('宿主收录的模型不标', byId['deepseek-flash'] !== undefined && byId['deepseek-flash'].hostMissing === false)
-  check('宿主未收录的模型标 hostMissing', byId['gemini-4-argon'] !== undefined && byId['gemini-4-argon'].hostMissing === true)
-  const noHost = buildEditRows(account, [], undefined, undefined)
+  check('多协议家 + 宿主未收录 → 标 hostMissing', byId['gemini-4-argon'] !== undefined && byId['gemini-4-argon'].hostMissing === true)
+
+  // 同一份「缺 id」的目录，但这家是单协议 → 不标（宿主会用唯一协议兜底）
+  const singleRows = buildEditRows(account, [], undefined, hostCatalog, { 'opencode-go': ['openai-completions'] })
+  const singleById = {}
+  for (const r of singleRows) singleById[r.id] = r
+  check('单协议家 + 宿主未收录 → 不标', singleById['gemini-4-argon'] !== undefined && singleById['gemini-4-argon'].hostMissing === false)
+
+  const noHost = buildEditRows(account, [], undefined, undefined, multiProtocols)
   check('没拿到宿主目录时不标', noHost.every((r) => r.hostMissing !== true))
-  const otherHost = buildEditRows(account, [], undefined, { zai: ['x'] })
+  const otherHost = buildEditRows(account, [], undefined, { zai: ['x'] }, multiProtocols)
   check('宿主目录里没有这家时不标', otherHost.every((r) => r.hostMissing !== true))
+
+  check('isMultiProtocolHost：多协议 true', isMultiProtocolHost('opencode-go', multiProtocols) === true)
+  check('isMultiProtocolHost：单协议 false', isMultiProtocolHost('opencode-go', { 'opencode-go': ['openai-completions'] }) === false)
+  check('isMultiProtocolHost：没这家 false', isMultiProtocolHost('nope', multiProtocols) === false)
+  check('isMultiProtocolHost：没数据 false', isMultiProtocolHost('opencode-go', undefined) === false)
 }
 console.log(failures === 0 ? '\n逐模型清单编辑测试全部通过' : `\n${failures} 个失败`)
 process.exit(failures === 0 ? 0 : 1)

@@ -651,6 +651,57 @@ check('提示里不推荐替代 id', hostGuard.text.indexOf('当前可用') === 
 check('没有发出 set-models 请求', hostGuard.setModels === null, hostGuard === null ? {} : { setModels: hostGuard.setModels })
 await shot('host-catalog-guard.png')
 
+console.log('== S14 单协议家（zai）不标「DSH 未收录」，保存也不拦（用户 11-30 批注）')
+// 夹具 ?hostMissingSingle=1 把 zai 的 glm-5.3-flash 从宿主目录删掉；zai 是单协议家，
+// 宿主会用唯一协议兜底，所以既不该标徽章、也不该在保存时被拦。
+await cdp.send('Page.navigate', { url: 'file:///' + join(here, 'harness.html').replace(/\\/g, '/') + '?hostMissingSingle=1' })
+await sleep(1200)
+if (await cdp.eval('window.__ready === true') !== true) throw new Error('harness not ready (hostMissingSingle)')
+await cdp.eval(`(function(){
+  var cards = document.querySelectorAll('.pv_pc')
+  for (var i = 0; i < cards.length; i += 1) {
+    var nm = cards[i].querySelector('.pv_pcName')
+    if (nm !== null && nm.textContent === 'Z.ai Coding (CN)') { cards[i].querySelector('.pv_pcHead').click(); return 'opened' }
+  }
+  throw new Error('zai 卡不存在')
+})()`)
+await sleep(400)
+await cdp.eval(`(function(){
+  var cards = document.querySelectorAll('.pv_pc')
+  for (var i = 0; i < cards.length; i += 1) {
+    var nm = cards[i].querySelector('.pv_pcName')
+    if (nm !== null && nm.textContent === 'Z.ai Coding (CN)') {
+      var mh = cards[i].querySelector('.pv_mHead')
+      if (mh !== null) mh.click()
+      return 'ok'
+    }
+  }
+  return 'no-card'
+})()`)
+await sleep(400)
+await cdp.eval(`(function(){
+  var b = Array.from(document.querySelectorAll('button')).find(function (x) { return x.textContent === '编辑模型' })
+  if (b === undefined) throw new Error('编辑模型按钮缺失')
+  b.click()
+  return 'ok'
+})()`)
+for (let i = 0; i < 20; i += 1) {
+  if (await cdp.eval('document.querySelectorAll(".pv_meRow").length > 0') === true) break
+  await sleep(150)
+}
+await sleep(250)
+const singleProto = JSON.parse(await cdp.eval(`(function(){
+  return JSON.stringify({
+    rows: document.querySelectorAll('.pv_meRow').length,
+    badges: document.querySelectorAll('.pv_hostMiss').length,
+  })
+})()`))
+check('单协议家编辑器没有「DSH 未收录」徽章', singleProto.rows > 0 && singleProto.badges === 0, singleProto)
+await shot('single-proto-no-badge.png')
+// 保存豁免不在这里点：zai 是「跟随目录」，任意改动都会先撞上既有的「自定义模型要填上下文」
+// 校验（与本次改动无关）。豁免逻辑由 test/model-editor.mjs 的 isMultiProtocolHost +
+// buildEditRows 用例覆盖（单协议家 hostMissing 恒 false，submit 也就不会拦）。
+
 const failed = checks.filter((c) => c.ok !== true)
 console.log((failed.length === 0 ? 'PASS' : 'FAIL') + ': ' + (checks.length - failed.length) + '/' + checks.length + ' 项通过'
   + (failed.length > 0 ? '；失败项：' + failed.map((c) => c.name).join(' | ') : ''))

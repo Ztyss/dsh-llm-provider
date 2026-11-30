@@ -86,21 +86,32 @@
       contextWindow: 1000000, maxTokens: 131072, vision: false, video: false, reasoning: true,
       thinkingLevels: [], source: 'pi-ai' },
   ]
-  // 宿主内置 pi-ai 目录（provider → id[]）：默认从 MODELS 按 provider 分组；
-  // ?hostMissing=1 时把 opencode-go 的 deepseek-flash 从宿主目录里删掉，模拟
-  // 「桥接目录比宿主新」的版本差（用户 11-26 报的 gemini-4-argon 场景）。
-  function HOST_CATALOG() {
-    var out = {}
+  // 宿主内置 pi-ai 目录（provider → id[]）与各家协议列表：
+  //   - 默认从 MODELS 按 provider 分组；
+  //   - ?hostMissing=1：把 opencode-go 的 deepseek-flash 从宿主目录删掉（模拟桥接目录更新）；
+  //   - ?hostMissingSingle=1：把 zai-coding-cn 的 glm-5.3-flash 删掉——它是**单协议**家，
+  //     删了也不该标「DSH 未收录」（宿主用唯一协议兜底，用户 11-30 批注）。
+  function HOST_INFO() {
+    var catalog = {}
+    var protocols = {}
     for (var hi = 0; hi < MODELS.length; hi += 1) {
       var hd = MODELS[hi]
       if (hd === null || typeof hd !== 'object' || typeof hd.provider !== 'string') continue
-      if (out[hd.provider] === undefined) out[hd.provider] = []
-      out[hd.provider].push(hd.id)
+      if (catalog[hd.provider] === undefined) catalog[hd.provider] = []
+      catalog[hd.provider].push(hd.id)
+      if (protocols[hd.provider] === undefined) protocols[hd.provider] = []
+      if (typeof hd.api === 'string' && protocols[hd.provider].indexOf(hd.api) === -1) protocols[hd.provider].push(hd.api)
     }
-    if (/[?&]hostMissing=1/.test(String(location.search)) && out['opencode-go'] !== undefined) {
-      out['opencode-go'] = out['opencode-go'].filter(function (id) { return id !== 'deepseek-flash' })
+    // opencode-go 在真实目录里是 4 种协议（夹具的 MODELS 只挑了几条，协议列单独钉住），
+    // 否则「只有多协议家才标未收录」这条规则在夹具里测不出来
+    protocols['opencode-go'] = ['anthropic-messages', 'google-generative-ai', 'openai-completions', 'openai-responses']
+    if (/[?&]hostMissing=1/.test(String(location.search)) && catalog['opencode-go'] !== undefined) {
+      catalog['opencode-go'] = catalog['opencode-go'].filter(function (id) { return id !== 'deepseek-flash' })
     }
-    return out
+    if (/[?&]hostMissingSingle=1/.test(String(location.search)) && catalog['zai-coding-cn'] !== undefined) {
+      catalog['zai-coding-cn'] = catalog['zai-coding-cn'].filter(function (id) { return id !== 'glm-5.3-flash' })
+    }
+    return { catalog: catalog, protocols: protocols }
   }
   var STATUS = {
     bridge: { active: true, piAiVersion: '0.85.1', source: 'dsh' },
@@ -299,7 +310,10 @@
     var body = options && options.body ? JSON.parse(options.body) : undefined
     if (path.indexOf('/provider/status') === 0) return delayed(STATUS, statusDelayMs)
     if (path.indexOf('/plan/status') === 0) return delayed(PLAN, planDelayMs)
-    if (path.indexOf('/provider/models') === 0) return reply({ models: MODELS, fetchedAt: new Date().toISOString(), hostCatalog: HOST_CATALOG() })
+    if (path.indexOf('/provider/models') === 0) {
+      var hostInfo = HOST_INFO()
+      return reply({ models: MODELS, fetchedAt: new Date().toISOString(), hostCatalog: hostInfo.catalog, hostProtocols: hostInfo.protocols })
+    }
     if (path.indexOf('/provider/presets') === 0) return reply(PRESETS)
     if (path.indexOf('/api/session/modelCatalog') === 0) return reply({ result: { ok: true, value: CATALOG } })
     if (path.indexOf('/provider/set-models') === 0) {
