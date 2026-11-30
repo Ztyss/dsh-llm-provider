@@ -53,8 +53,8 @@ function check(name, cond, extra) {
   if (!cond) failures += 1
 }
 
-const { buildEditRows, catalogCandidatesOf, normalizeBaseUrl } = lib
-for (const [name, fn] of Object.entries({ buildEditRows, catalogCandidatesOf, normalizeBaseUrl })) {
+const { buildEditRows, catalogCandidatesOf, normalizeBaseUrl, mappedCatalogProvider } = lib
+for (const [name, fn] of Object.entries({ buildEditRows, catalogCandidatesOf, normalizeBaseUrl, mappedCatalogProvider })) {
   if (typeof fn !== 'function') {
     console.error(`lib/client.js 没有导出 ${name}（先 npm run build，并确认 src/client/index.ts 的导出名单）`)
     process.exit(2)
@@ -103,6 +103,21 @@ check('目录路由自身不重复收录（provider 过滤）',
 // 语义，host 级放宽会把不同产品线误配到同一个目录清单；历史上 glm/deepseek/minimax/
 // zenmux 适配器曾把账户行 baseUrl 降级成 URL.origin，导致本功能在真实环境静默失效。
 check('账户 baseUrl 丢路径（origin 降级形态）不放宽匹配', catalogCandidatesOf(details, { id: 'x', baseUrl: 'https://open.bigmodel.cn' }).length === 0)
+
+// ---- 2b. mappedCatalogProvider：一对一映射到的目录家（协议形态继承用） ----
+const TWO_FAMILIES = {
+  ...details,
+  // 另一家目录也用同一个端点：一对一判不出来，必须回退「自定义 provider」
+  'fireworks-clone/glm-5.3': { id: 'glm-5.3', provider: 'fireworks-clone', name: 'GLM-5.3', baseUrl: ZAI_CN, source: 'pi-ai' },
+}
+check('单家命中：返回目录 provider', mappedCatalogProvider(details, 'zai-coding-cn-zzy', ZAI_CN) === 'zai-coding-cn')
+check('尾斜杠归一后仍命中', mappedCatalogProvider(details, 'zai-coding-cn-zzy', ZAI_CN + '/') === 'zai-coding-cn')
+check('host 大小写归一后仍命中', mappedCatalogProvider(details, 'zai-coding-cn-zzy', 'https://OPEN.BIGMODEL.CN/api/coding/paas/v4') === 'zai-coding-cn')
+check('目录家自身不算映射（routeId 过滤）', mappedCatalogProvider(details, 'zai-coding-cn', ZAI_CN) === undefined)
+check('多家同端点 → 判不出来，返回 undefined', mappedCatalogProvider(TWO_FAMILIES, 'x', ZAI_CN) === undefined)
+check('端点不匹配 → undefined', mappedCatalogProvider(details, 'x', 'https://nothing.example/v1') === undefined)
+check('baseUrl 空 → undefined', mappedCatalogProvider(details, 'x', '') === undefined)
+check('details 为 null → undefined', mappedCatalogProvider(null, 'x', ZAI_CN) === undefined)
 
 // ---- 3. buildEditRows 集成：编辑 custom provider 看到目录清单 ----
 const rows = buildEditRows(customAccount, [], details)

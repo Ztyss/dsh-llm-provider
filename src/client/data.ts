@@ -297,6 +297,37 @@ export function catalogCandidatesOf(
   return out
 }
 
+/**
+ * 目录外路由按 baseURL **一对一**映射到的目录 provider。
+ *
+ * 判据与 {@link catalogCandidatesOf} 相同（归一后端点精确相等），只回答「映射到了哪一家」：
+ * 协议形态要跟着那家走，界面上才和目录家一致（用户 11-30：继承配置的 custom 路由，
+ * 协议显示应与被继承的那家相同）。映射到**多家**时返回 undefined——判不出该跟谁，
+ * 退回「自定义 provider」让用户显式选协议。
+ * @param details - 模型详情索引（含 provider + baseUrl）。
+ * @param routeId - 路由 id（目录家自己不算映射）。
+ * @param baseUrl - 路由端点。
+ */
+export function mappedCatalogProvider(
+  details: Record<string, ModelDetail> | undefined | null,
+  routeId: string,
+  baseUrl: unknown,
+): string | undefined {
+  if (details === undefined || details === null) return undefined
+  var target = normalizeBaseUrl(baseUrl)
+  if (target === undefined) return undefined
+  var found: string | undefined
+  for (var key in details) {
+    var detail = details[key]
+    if (detail === undefined || detail === null) continue
+    if (typeof detail.provider !== 'string' || detail.provider === '' || detail.provider === routeId) continue
+    if (normalizeBaseUrl(detail.baseUrl) !== target) continue
+    if (found === undefined) { found = detail.provider; continue }
+    if (found !== detail.provider) return undefined
+  }
+  return found
+}
+
 /** 不可变地合并一组 key（几个 setState 都这么写，集中一处）。 */
 export function withKeys(prev: AnyRecord, patch: AnyRecord): AnyRecord {
   var next: AnyRecord = {}

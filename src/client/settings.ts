@@ -24,6 +24,7 @@ import {
   withKey,
   withKeys,
   catalogCandidatesOf,
+  mappedCatalogProvider,
   pruneDeclaredDetails,
   hostCatalogOf,
   hostProtocolsOf,
@@ -312,29 +313,37 @@ function detailOf(detailsById: Record<string, ModelDetail> | undefined | null, p
 function pvSelectView(config: {
   open: boolean
   value: string
-  options: Array<{ value: string; label: string }>
+  options: Array<{ value: string; label: string; title?: string }>
   onToggle: () => void
   onPick: (value: string) => void
 }) {
   var currentLabel = config.value
+  var currentTitle: string | undefined
   for (var i = 0; i < config.options.length; i += 1) {
-    if (config.options[i].value === config.value) { currentLabel = config.options[i].label; break }
+    if (config.options[i].value === config.value) {
+      currentLabel = config.options[i].label
+      currentTitle = config.options[i].title
+      break
+    }
   }
   return react.createElement('div', { className: 'pv_sel' },
     react.createElement('button', {
       type: 'button',
       className: 'pv_selTrigger' + (config.open ? ' pv_selOpen' : ''),
+      // 「默认（跟随模型）」这种选项名只是简称，语义要 hover 才看得到（用户 11-30 批注）
+      ...(currentTitle === undefined ? {} : { title: currentTitle }),
       onClick: function () { config.onToggle() },
     },
       react.createElement('span', { className: 'pv_selValue' }, currentLabel),
       react.createElement('span', { className: 'pv_selChev' }, caretSvg(config.open)),
     ),
     config.open !== true ? null : react.createElement('div', { className: 'pv_selMenu' },
-      config.options.map(function (option: { value: string; label: string }) {
+      config.options.map(function (option: { value: string; label: string; title?: string }) {
         var selected = option.value === config.value
         return react.createElement('div', {
           key: option.value === '' ? '__default' : option.value,
           className: 'pv_selOption' + (selected ? ' pv_selOptionOn' : ''),
+          ...(option.title === undefined ? {} : { title: option.title }),
           onClick: function () { config.onPick(option.value) },
         },
           react.createElement('span', { className: 'pv_selOptLabel' }, option.label),
@@ -1193,11 +1202,14 @@ function AddProviderPanel(props: AddProviderPanelProps) {
                 )
               : roField(readonlyText)
           }
-          var options = (choice.allowDefault === true ? [{ value: '', label: t('prov.followCatalog') }] : []).concat(
-            choice.apis.map(function (option: string) {
-              return { value: option, label: providerApiLabel(option) }
-            }),
-          )
+          var options: Array<{ value: string; label: string; title?: string }> = []
+          if (choice.allowDefault === true) {
+            options.push({ value: '', label: t('prov.followCatalog'), title: t('prov.followCatalogTip') })
+          }
+          for (var optionIndex = 0; optionIndex < choice.apis.length; optionIndex += 1) {
+            var optionApi = choice.apis[optionIndex]
+            options.push({ value: optionApi, label: providerApiLabel(optionApi) })
+          }
           return pvSelectView({
             open: apiOpen,
             value: form.api,
@@ -3638,6 +3650,27 @@ export function ProviderSettingsSection() {
         var editForm = (editForms[account.id] !== undefined ? editForms[account.id] : editOrigin) as ProviderEditForm
         var editDirty = isProviderEditDirty(editForm, editOrigin)
         var busyEdit = editBusy[account.id] === true
+        // 目录外路由的「继承」（用户 11-30）：端点与某家目录端点完全相等（一对一）时，
+        // 协议形态跟着那家走——zai-coding-cn-zzy 按 baseURL 继承 zai-coding-cn，显示要和它一样。
+        // 宿主保存仍按 id 查目录，所以 api 必须显式写；这里只决定「怎么显示」。
+        var inheritedBase = editForm.baseURL !== ''
+          ? editForm.baseURL
+          : (typeof account.baseUrl === 'string' ? account.baseUrl : '')
+        var inheritedProvider = (cardPreset === undefined || cardPreset.custom === true)
+          ? mappedCatalogProvider(detailsById, account.id, inheritedBase)
+          : undefined
+        var inheritedPreset: ProviderPreset | undefined
+        if (inheritedProvider !== undefined) {
+          for (var ip = 0; ip < presets.length; ip += 1) {
+            if (presets[ip].id === inheritedProvider) { inheritedPreset = presets[ip]; break }
+          }
+        }
+        var routePreset = inheritedPreset !== undefined ? inheritedPreset : cardPreset
+        var routeChoice = inheritedPreset !== undefined ? apiChoiceOf(inheritedPreset) : cardChoice
+        // 宿主目录里没有这个 id：即使继承了显示形态，也不能给「默认（跟随模型）」，
+        // 因为写空 api 宿主会直接报 "route must name one"。
+        var routeForeign = cardPreset === undefined || cardPreset.custom === true
+        var routeInherited = inheritedPreset !== undefined
         // 显示名（卡片标题的文字）。路由 ID 是配置键，就地改名做不到，保持只读。
         bodyRows.push(
           react.createElement(
@@ -3705,7 +3738,7 @@ export function ProviderSettingsSection() {
             // 协议只读（目录下单协议 / 数据未就绪）→ 地址由目录决定：只读显示实际端点，
             // 框线与协议同款；多协议/目录外仍可手填（选协议会联动填端点）。
             (function () {
-              if (cardChoice.mode !== 'readonly') {
+              if (routeChoice.mode !== 'readonly') {
                 return react.createElement('input', {
                   className: 'pv_field pv_key',
                   type: 'text',
@@ -3716,7 +3749,7 @@ export function ProviderSettingsSection() {
               }
               var shownBase = editForm.baseURL !== ''
                 ? editForm.baseURL
-                : baseURLForApi(cardPreset, cardChoice.apis.length === 1 ? cardChoice.apis[0] : '')
+                : baseURLForApi(routePreset, routeChoice.apis.length === 1 ? routeChoice.apis[0] : '')
               return react.createElement(
                 'span',
                 {
@@ -3774,13 +3807,12 @@ export function ProviderSettingsSection() {
         // 「默认（跟随目录）」= 不写 api 键，由目录模型自己的协议决定（也是清掉老配置的入口：
         // 单协议家在这里保留下拉，正因为老路由可能已经写死了 api，用户要能清掉）。
         (function () {
-          var routePreset = cardPreset
-          var routeChoice = cardChoice
-          var routeForeign = routePreset === undefined || routePreset.custom === true
           // 单协议家：只读显示那一种协议（「默认（跟随目录）」对它们才是误导项）。
           // 例外：当前值不在目录协议里（手写了特殊协议）时保留下拉，否则用户改不回来。
+          // 目录外路由：没有继承到目录家时保留下拉（写空 api 宿主会报 route must name one）；
+          // 继承到目录家时按那家的形态显示——单协议只读、多协议下拉（用户 11-30 批注）。
           var offCatalogApi = editForm.api !== '' && routeChoice.apis.indexOf(editForm.api) === -1
-          if (routeChoice.mode === 'readonly' && offCatalogApi !== true) {
+          if (routeChoice.mode === 'readonly' && offCatalogApi !== true && (routeForeign !== true || routeInherited === true)) {
             var readonlyProtocol = editForm.api !== ''
               ? providerApiLabel(editForm.api)
               : (routeChoice.apis.length === 1 ? providerApiLabel(routeChoice.apis[0]) : t('prov.followCatalog'))
@@ -3800,9 +3832,12 @@ export function ProviderSettingsSection() {
             var routeApis = routeChoice.apis.length > 0
               ? routeChoice.apis
               : (routeForeign ? PROVIDER_API_OPTIONS.slice() : [])
-            var routeOptions: Array<{ value: string; label: string }> = []
+            var routeOptions: Array<{ value: string; label: string; title?: string }> = []
             // 「默认」只在目录可回退时给：目录外路由不写 api 宿主会报 route must name one
-            if (routeChoice.allowDefault === true) routeOptions.push({ value: '', label: t('prov.followCatalog') })
+            // （用户 11-30 批注：自定义 provider 的协议不该出现「跟随模型」）
+            if (routeChoice.allowDefault === true && routeForeign !== true) {
+              routeOptions.push({ value: '', label: t('prov.followCatalog'), title: t('prov.followCatalogTip') })
+            }
             routeOptions = routeOptions.concat(
               routeApis.map(function (option: string) {
                 return { value: option, label: providerApiLabel(option) }

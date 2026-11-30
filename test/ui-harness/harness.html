@@ -291,6 +291,16 @@
           apiKeyEnv: 'MYSTERY_API_KEY', deletable: true, fetchedAt: new Date().toISOString() },
       )
     }
+    // ?foreignNoApi=1：追加一条「目录外且没写 api」的自定义路由——协议必须给下拉，
+    // 不能退化成只读「默认（跟随模型）」（用户 11-30 批注：自定义 provider 没有跟随对象）
+    if (/[?&]foreignNoApi=1/.test(String(location.search))) {
+      PLAN.accounts.push({
+        id: 'my-gateway', displayName: 'My Gateway', kind: 'quota', authConfigured: true,
+        apiKeyEnv: 'MY_GATEWAY_API_KEY', baseUrl: 'https://gw.example.com/v1',
+        keyHint: 'gw-****wxyz', deletable: true, fetchedAt: new Date().toISOString(),
+        models: [ { id: 'my-model', name: 'My Model', contextWindow: 128000, input: ['text'] } ],
+      })
+    }
   } catch (e) { /* 没有查询参数 */ }
   function reply(body) {
     // 快照语义（竞速探针，10-10）：深拷贝回包。共享可变对象会让 mock 的就地修改

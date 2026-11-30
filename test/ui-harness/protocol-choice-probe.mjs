@@ -126,18 +126,24 @@ const PROTOCOL = `(function(){
   var ro = row.querySelector('span.pv_ro')
   var menu = row.querySelector('.pv_selMenu')
   var opts = []
+  var optTitles = []
   if (menu !== null) {
     var os = menu.querySelectorAll('.pv_selOption')
-    for (var j = 0; j < os.length; j += 1) opts.push(os[j].textContent)
+    for (var j = 0; j < os.length; j += 1) {
+      opts.push(os[j].textContent)
+      optTitles.push(os[j].getAttribute('title') || '')
+    }
   }
   return JSON.stringify({
     row: true,
     isSelect: trig !== null,
     triggerText: val === null ? null : val.textContent,
+    triggerTitle: trig === null ? null : (trig.getAttribute('title') || ''),
     isReadonly: ro !== null,
     roText: ro === null ? null : ro.textContent,
     menuOpen: menu !== null,
     options: opts,
+    optionTitles: optTitles,
   })
 })()`
 
@@ -279,6 +285,10 @@ p = await proto()
 check('菜单已展开', p.menuOpen === true, p)
 check('共 5 项（默认 + 4 种）', p.options.length === 5, p.options)
 check('第 1 项是「默认（跟随模型）」', p.options[0] === '默认（跟随模型）', p.options)
+// 选项名只是简称，语义要 hover 得到（用户 11-30 批注）
+check('「默认（跟随模型）」选项带悬浮说明', (p.optionTitles[0] || '').indexOf('同模型的 api') !== -1, p.optionTitles)
+check('说明里不含「保存失败」这类后果文案（归未收录徽章）', (p.optionTitles[0] || '').indexOf('保存失败') === -1, p.optionTitles)
+check('具体协议项不加悬浮说明', (p.optionTitles[1] || '') === '', p.optionTitles)
 check('含 OpenAI Responses', p.options.some((t) => t.indexOf('OpenAI Responses') !== -1), p.options)
 check('含 Google Generative AI', p.options.some((t) => t.indexOf('Google Generative AI') !== -1), p.options)
 await shot('protocol-menu.png')
@@ -298,6 +308,9 @@ u = await urlRow()
 check('地址清空', u.value === '', u)
 p = await proto()
 check('协议显示「默认（跟随模型）」', p.triggerText === '默认（跟随模型）', p)
+// 选中默认后收起菜单也要能 hover 出说明：说明挂在触发器上（用户 11-30 批注）
+// 说明只讲「跟随模型」是什么；不收录的后果归「DSH 未收录」徽章与保存拦截文案（用户 11-30 批注）
+check('选中默认时触发器也带悬浮说明', (p.triggerTitle || '') === '跟随模型：不写协议，保存时由宿主取 pi-ai 目录里同模型的 api', { triggerTitle: p.triggerTitle })
 
 console.log('== S4 单协议家（deepseek）→ 只读显示唯一协议，不给「默认」')
 await pickPreset('DeepSeek')
@@ -613,11 +626,16 @@ const missBadge = await cdp.eval(`(function(){
   var rows = Array.from(document.querySelectorAll('.pv_meRow'))
   for (var i = 0; i < rows.length; i += 1) {
     var id = (rows[i].querySelector('.pv_mId') || {}).textContent
-    if (id === 'deepseek-flash') return rows[i].querySelector('.pv_hostMiss') !== null
+    if (id !== 'deepseek-flash') continue
+    var badge = rows[i].querySelector('.pv_hostMiss')
+    return JSON.stringify({ found: badge !== null, title: badge === null ? '' : (badge.getAttribute('title') || '') })
   }
   return null
 })()`)
-check('候选项标出「DSH 未收录」', missBadge === true, { missBadge })
+const miss = JSON.parse(missBadge)
+check('候选项标出「DSH 未收录」', miss.found === true, miss)
+// 徽章的悬浮说明要讲清「怎么补救」（用户 11-30 批注）
+check('徽章说明提到需要显式选择协议', miss.title.indexOf('显式选择协议') !== -1, miss)
 await cdp.eval(`(function(){
   var rows = Array.from(document.querySelectorAll('.pv_meRow'))
   for (var i = 0; i < rows.length; i += 1) {
@@ -701,6 +719,117 @@ await shot('single-proto-no-badge.png')
 // 保存豁免不在这里点：zai 是「跟随目录」，任意改动都会先撞上既有的「自定义模型要填上下文」
 // 校验（与本次改动无关）。豁免逻辑由 test/model-editor.mjs 的 isMultiProtocolHost +
 // buildEditRows 用例覆盖（单协议家 hostMissing 恒 false，submit 也就不会拦）。
+
+console.log('== S15 目录外路由按 baseURL 一对一继承目录家：协议显示与目录家一致（用户 11-30 批注）')
+// zai-coding-cn-ykw 的 baseUrl 与目录里 zai-coding-cn 的端点完全相等 → 继承那家的协议形态：
+// 单协议家就该像 zai 卡片一样只读显示 OpenAI Completions，不再给下拉、也不给「跟随模型」。
+await cdp.send('Page.navigate', { url: 'file:///' + join(here, 'harness.html').replace(/\\/g, '/') })
+await sleep(1200)
+if (await cdp.eval('window.__ready === true') !== true) throw new Error('harness not ready (custom route)')
+const INHERIT_PROTO = (name) => `(function(){
+  var cards = document.querySelectorAll('.pv_pc')
+  for (var i = 0; i < cards.length; i += 1) {
+    var nm = cards[i].querySelector('.pv_pcName')
+    if (nm === null || nm.textContent !== ${JSON.stringify(name)}) continue
+    if (cards[i].querySelector('.pv_line.pv_row .pv_selTrigger') === null && cards[i].querySelector('.pv_line.pv_row span.pv_ro') === null) {
+      cards[i].querySelector('.pv_pcHead').click()
+    }
+    var rows = cards[i].querySelectorAll('.pv_line.pv_row')
+    for (var j = 0; j < rows.length; j += 1) {
+      var sp = rows[j].querySelector('span')
+      if (sp === null || sp.textContent !== '协议') continue
+      var trig = rows[j].querySelector('.pv_selTrigger')
+      var ro = rows[j].querySelector('span.pv_ro')
+      var val = rows[j].querySelector('.pv_selValue')
+      return JSON.stringify({
+        row: true,
+        isSelect: trig !== null,
+        isReadonly: ro !== null,
+        roText: ro === null ? null : ro.textContent,
+        triggerText: val === null ? null : val.textContent,
+      })
+    }
+    return JSON.stringify({ row: false })
+  }
+  return JSON.stringify({ card: false })
+})()`
+const customRow = JSON.parse(await cdp.eval(`(function(){
+  var cards = document.querySelectorAll('.pv_pc')
+  for (var i = 0; i < cards.length; i += 1) {
+    var nm = cards[i].querySelector('.pv_pcName')
+    if (nm === null || nm.textContent !== 'Zai Coding Cn Ykw') continue
+    if (cards[i].querySelector('.pv_line.pv_row .pv_selTrigger') === null && cards[i].querySelector('.pv_line.pv_row span.pv_ro') === null) {
+      cards[i].querySelector('.pv_pcHead').click()
+    }
+    return JSON.stringify({ found: true })
+  }
+  return JSON.stringify({ found: false })
+})()`))
+await sleep(400)
+check('找到自定义路由卡片', customRow.found === true, customRow)
+const customProto = JSON.parse(await cdp.eval(INHERIT_PROTO('Zai Coding Cn Ykw')))
+check('继承到 zai 的自定义路由：协议只读显示 OpenAI Completions', customProto.isReadonly === true && customProto.isSelect !== true && customProto.roText === 'OpenAI Completions', customProto)
+check('继承后的协议文案不含「跟随模型」', (customProto.roText || '').indexOf('跟随模型') === -1, customProto)
+// 与目录家对照：zai 卡片自己的协议行必须是同一段文案
+await cdp.eval(`(function(){
+  var cards = document.querySelectorAll('.pv_pc')
+  for (var i = 0; i < cards.length; i += 1) {
+    var nm = cards[i].querySelector('.pv_pcName')
+    if (nm === null || nm.textContent !== 'Z.ai Coding (CN)') continue
+    if (cards[i].querySelector('.pv_line.pv_row span.pv_ro') === null) cards[i].querySelector('.pv_pcHead').click()
+    return 'ok'
+  }
+  return 'no-card'
+})()`)
+await sleep(400)
+const zaiProto = JSON.parse(await cdp.eval(INHERIT_PROTO('Z.ai Coding (CN)')))
+check('自定义路由与目录家 zai 显示同一协议', zaiProto.roText === customProto.roText && zaiProto.roText !== null, { zai: zaiProto.roText, custom: customProto.roText })
+await shot('custom-inherit-protocol.png')
+
+console.log('== S15b 目录外且没写 api 的自定义路由：协议也给下拉（不放行只读「跟随模型」）')
+// 老配置 / 手写 provider 可能没写 api：这种路由同样没有目录可回退，只能让用户选。
+await cdp.send('Page.navigate', { url: 'file:///' + join(here, 'harness.html').replace(/\\/g, '/') + '?foreignNoApi=1' })
+await sleep(1200)
+if (await cdp.eval('window.__ready === true') !== true) throw new Error('harness not ready (foreignNoApi)')
+const noApiRow = JSON.parse(await cdp.eval(`(function(){
+  var cards = document.querySelectorAll('.pv_pc')
+  for (var i = 0; i < cards.length; i += 1) {
+    var nm = cards[i].querySelector('.pv_pcName')
+    if (nm === null || nm.textContent !== 'My Gateway') continue
+    cards[i].querySelector('.pv_pcHead').click()
+    return JSON.stringify({ found: true })
+  }
+  return JSON.stringify({ found: false })
+})()`))
+await sleep(400)
+check('找到无 api 的自定义路由卡片', noApiRow.found === true, noApiRow)
+const noApiProto = JSON.parse(await cdp.eval(`(function(){
+  var cards = document.querySelectorAll('.pv_pc')
+  for (var i = 0; i < cards.length; i += 1) {
+    var nm = cards[i].querySelector('.pv_pcName')
+    if (nm === null || nm.textContent !== 'My Gateway') continue
+    var rows = cards[i].querySelectorAll('.pv_line.pv_row')
+    for (var j = 0; j < rows.length; j += 1) {
+      var sp = rows[j].querySelector('span')
+      if (sp === null || sp.textContent !== '协议') continue
+      var trig = rows[j].querySelector('.pv_selTrigger')
+      var ro = rows[j].querySelector('span.pv_ro')
+      var val = rows[j].querySelector('.pv_selValue')
+      return JSON.stringify({
+        row: true,
+        isSelect: trig !== null,
+        isReadonly: ro !== null,
+        roText: ro === null ? null : ro.textContent,
+        triggerText: val === null ? null : val.textContent,
+      })
+    }
+    return JSON.stringify({ row: false })
+  }
+  return JSON.stringify({ card: false })
+})()`))
+check('无 api 的自定义路由协议仍是下拉', noApiProto.isSelect === true && noApiProto.isReadonly !== true, noApiProto)
+check('触发器不显示「默认（跟随模型）」', noApiProto.triggerText !== '默认（跟随模型）' && noApiProto.roText !== '默认（跟随模型）', noApiProto)
+await shot('custom-route-no-api.png')
 
 const failed = checks.filter((c) => c.ok !== true)
 console.log((failed.length === 0 ? 'PASS' : 'FAIL') + ': ' + (checks.length - failed.length) + '/' + checks.length + ' 项通过'
