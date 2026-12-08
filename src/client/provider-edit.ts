@@ -245,3 +245,129 @@ export function needsExplicitApi(models: unknown, api: string, knownIds: Readonl
   }
   return false
 }
+
+/** followCatalogPlan 的结论。resolvedApi 非 undefined 时调用方应把它写进路由（连同 resolvedBaseURL 端点证据）。 */
+export interface FollowCatalogPlan {
+  ok: boolean
+  resolvedApi: string | undefined
+  resolvedBaseURL: string | undefined
+  /** 校验目录里查不到的模型 id（顺序同入参）。 */
+  unresolved: string[]
+  /** ok=false 时点名的模型 id（协议冲突 / 证据不足），供文案展示。 */
+  conflict: string[]
+}
+
+/**
+ * 「跟随模型」（不写 api）在这条路由上宿主能不能落地；落不了地时给一个可写的具体协议。
+ *
+ * 与宿主 resolveEntry 同构（api = request.api ?? base?.api ?? routeApi，strict 校验）：
+ *   - 模型 id 在校验目录这家名下 → base?.api 兜住；
+ *   - 不在目录 → 校验目录里这家恰好只有一种协议时 routeApi 兜底（单协议家放行，不写
+ *     api 才能保住目录 provider 复用与适配器包装）；
+ *   - 多协议（或目录里没有这家）→ 宿主必拒，需要显式协议。
+ * 显式协议从证据阶梯解析，并对**这次要保存的全集**求交（显式协议会覆盖每个模型的
+ * 目录协议，写下去必须个个都说得了）：
+ *   1. 目录详情里这家名下的条目（桥接目录通常比宿主校验目录新——这正是「跟随模型」
+ *      的本意：取同家目录里这个模型的 api）；
+ *   2. 目录详情里同 id 的其他家条目（同 id 同协议的合理推断）；
+ *   3. 谁都给不出证据 → openai-completions（OpenAI 兼容最通用；与宿主 discoverModels
+ *      的缺省一致，用户称「全局档位」）。
+ * 目录内却查不到详情的模型按「证据不足」处理：显式协议覆盖它没有依据，宁可拦下让
+ * 用户自己选，不静默猜（猜错是请求期才炸的错）。
+ * @param providerId - 路由 id。
+ * @param modelIds - 这次要保存的模型 id（只算勾选的；未勾选的不写入这条路由）。
+ * @param api - 表单里选的协议（空串 = 跟随模型）。
+ * @param catalog - 校验目录（provider → id[]）；undefined = 没拿到，跳过校验不误伤。
+ * @param protocols - 校验目录里每家的协议列表（provider → api[]）；undefined 按单协议处理。
+ * @param details - 目录详情索引（`provider/id` 与裸 `id` 双键，条目带 api/baseUrl）。
+ */
+export function followCatalogPlan(
+  providerId: string,
+  modelIds: unknown,
+  api: string,
+  catalog: Record<string, string[]> | undefined,
+  protocols: Record<string, string[]> | undefined,
+  details: unknown,
+): FollowCatalogPlan {
+  const clean = (): FollowCatalogPlan => ({ ok: true, resolvedApi: undefined, resolvedBaseURL: undefined, unresolved: [], conflict: [] })
+  if (String(api ?? '') !== '') return clean()
+  if (catalog === undefined || catalog === null) return clean()
+  const ids: string[] = []
+  if (Array.isArray(modelIds)) {
+    for (const entry of modelIds) {
+      if (typeof entry === 'string' && entry !== '') ids.push(entry)
+    }
+  }
+  const known: ReadonlySet<string> | null = Array.isArray(catalog[providerId]) ? new Set(catalog[providerId]) : null
+  const providerProtocols: string[] | undefined = protocols !== undefined && protocols !== null && Array.isArray(protocols[providerId])
+    ? protocols[providerId].filter((entry) => typeof entry === 'string' && entry !== '')
+    : undefined
+  const unresolved: string[] = []
+  if (known !== null) {
+    for (const id of ids) {
+      if (!known.has(id)) unresolved.push(id)
+    }
+  }
+  if (unresolved.length === 0) return clean()
+  // 单协议家：宿主用唯一协议兜底（routeApi）。不写 api 才能保住目录 provider 复用
+  // 与适配器包装（azure 的 baseUrl 归一化、openrouter 的 byApi 映射）。
+  if (providerProtocols !== undefined && providerProtocols.length === 1) {
+    return { ok: true, resolvedApi: undefined, resolvedBaseURL: undefined, unresolved, conflict: [] }
+  }
+  const detailRecord = details !== undefined && details !== null && typeof details === 'object' ? (details as Record<string, unknown>) : undefined
+  const detailEntry = (key: string): Record<string, unknown> | undefined => {
+    const entry = detailRecord?.[key]
+    return entry !== null && typeof entry === 'object' ? (entry as Record<string, unknown>) : undefined
+  }
+  const constrained: { id: string; apis: string[] }[] = []
+  const opaque: string[] = []
+  let evidenceBase: string | undefined
+  for (const id of ids) {
+    // 证据 1：目录详情里这家名下的条目（桥接目录通常比宿主校验目录新）
+    const own = detailEntry(providerId + '/' + id)
+    if (own !== undefined && typeof own['api'] === 'string' && PROVIDER_API_OPTIONS.indexOf(own['api'] as string) !== -1) {
+      constrained.push({ id, apis: [own['api'] as string] })
+      if (evidenceBase === undefined && typeof own['baseUrl'] === 'string' && own['baseUrl'] !== '') {
+        evidenceBase = own['baseUrl']
+      }
+      continue
+    }
+    if (known !== null && known.has(id)) {
+      // 目录内却查不到详情：写显式协议覆盖它没有依据，拦下让用户自己选
+      opaque.push(id)
+      continue
+    }
+    // 证据 2：目录详情里同 id 的其他家条目
+    const others: string[] = []
+    if (detailRecord !== undefined) {
+      for (const key in detailRecord) {
+        const entry = detailEntry(key)
+        if (entry === undefined) continue
+        if (entry['id'] !== id || entry['provider'] === providerId) continue
+        const other = entry['api']
+        if (typeof other === 'string' && PROVIDER_API_OPTIONS.indexOf(other) !== -1 && others.indexOf(other) === -1) {
+          others.push(other)
+        }
+      }
+    }
+    if (others.length > 0) constrained.push({ id, apis: others })
+  }
+  if (opaque.length > 0) {
+    return { ok: false, resolvedApi: undefined, resolvedBaseURL: undefined, unresolved, conflict: opaque }
+  }
+  let apis: string[]
+  if (constrained.length === 0) {
+    // 全员无证据：openai-completions 全局兜底（OpenAI 兼容最通用）
+    apis = ['openai-completions']
+  } else {
+    apis = constrained[0].apis.slice()
+    for (let ci = 1; ci < constrained.length; ci += 1) {
+      apis = apis.filter((candidate) => constrained[ci].apis.indexOf(candidate) !== -1)
+    }
+    apis.sort((left, right) => PROVIDER_API_OPTIONS.indexOf(left) - PROVIDER_API_OPTIONS.indexOf(right))
+    if (apis.length === 0) {
+      return { ok: false, resolvedApi: undefined, resolvedBaseURL: undefined, unresolved, conflict: constrained.map((entry) => entry.id) }
+    }
+  }
+  return { ok: true, resolvedApi: apis[0], resolvedBaseURL: evidenceBase, unresolved, conflict: [] }
+}

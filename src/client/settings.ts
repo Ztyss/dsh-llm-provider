@@ -34,7 +34,7 @@ import { caretSvg, checkSvg } from './icons.js'
 import { t, tf } from './i18n.js'
 import { addModelRow, buildModelEditor, isMultiProtocolHost, modelListPayload, modelsNotInHostCatalog, patchModelRow, validateModelRows } from './model-editor.js'
 import type { ModelEditorRow, ModelEditorState } from './model-editor.js'
-import { PROVIDER_API_OPTIONS, apiChoiceOf, baseURLForApi, isProviderEditDirty, needsExplicitApi, providerApiLabel, providerEditForm, providerEditSaveOps, validateProviderEdit } from './provider-edit.js'
+import { PROVIDER_API_OPTIONS, apiChoiceOf, baseURLForApi, followCatalogPlan, isProviderEditDirty, providerApiLabel, providerEditForm, providerEditSaveOps, validateProviderEdit } from './provider-edit.js'
 import type { ProviderEditForm } from './provider-edit.js'
 import type { AddProviderPanelProps, BridgeRow, CatalogModel, DeclaredModel, FieldEvent, HeadlineChip, ModelDetail, ModelEditRow, PlanAccount, ProviderPreset } from './types.js'
 
@@ -894,25 +894,42 @@ function AddProviderPanel(props: AddProviderPanelProps) {
       setNote(t('prov.routeIdRequired'))
       return
     }
-    // 「跟随目录」+ 目录外模型 = 宿主解析不到协议（没有目录条目可回退），保存必失败。
-    // 前置拦下，别等用户点保存才报错（用户 11-25 决定）。
-    var knownCatalogIds = new Set<string>()
-    if (detailsIndex !== null) {
-      for (var knownKey in detailsIndex) {
-        var knownDetail = detailsIndex[knownKey]
-        if (knownDetail !== undefined && knownDetail !== null && typeof knownDetail.id === 'string' && knownDetail.id !== '') {
-          knownCatalogIds.add(knownDetail.id)
-        }
+    // 只校验勾选的模型：未勾选的不会写进这条路由，拦它们是误伤（用户 12-08 报的 P0）。
+    var pickedIds: string[] = []
+    if (Array.isArray(test.models)) {
+      for (var pickIndex = 0; pickIndex < test.models.length; pickIndex += 1) {
+        var pickedMid = test.models[pickIndex].id
+        if (pickedMid === '' || modelPick[pickedMid] === false) continue
+        pickedIds.push(pickedMid)
       }
     }
-    if (knownCatalogIds.size > 0 && needsExplicitApi(test.models, form.api, knownCatalogIds)) {
-      setNote(t('prov.apiRequiredForUnlisted'))
+    // 「跟随模型」能不能照原样落地，与宿主 resolveEntry 同构（followCatalogPlan）：
+    // 目录全收录 → 原样放行；单协议家目录外 → 宿主 routeApi 兜底放行；多协议家 +
+    // 目录外 → 按目录证据解析协议写入。校验目录用 hostCatalogOf()/hostProtocolsOf()
+    // （宿主校验真正用的那份 pi-ai），不再用 detailsIndex 全量裸 id——那会把「别家
+    // 目录里有」误当「这家能存」，也会被页面开着期间的过期快照误拦（用户 12-08 报：
+    // 目录里明明有的模型被拦「目录外」）。
+    var followPlan = followCatalogPlan(routeId, pickedIds, String(form.api ?? ''), hostCatalogOf(), hostProtocolsOf(), detailsIndex)
+    if (followPlan.ok !== true) {
+      setNote(tf('prov.apiRequiredForUnlisted', { ids: followPlan.conflict.join('、') }))
       return
     }
+    var saveForm = form
+    if (followPlan.resolvedApi !== undefined) {
+      // 跟随模型落不了地（多协议家 + 目录外模型）：按目录证据选定协议并显式写入。
+      // 端点跟随协议的目录分组补全（与协议下拉 onPick 的联动一致）；这趟写入的模型
+      // 全是目录外或同协议的，路由里没有目录内模型被这个显式协议覆盖。
+      saveForm = { ...form, api: followPlan.resolvedApi }
+      var followBase = String(form.baseURL ?? '').trim() === ''
+        ? followPlan.resolvedBaseURL || baseURLForApi(pickedPreset, followPlan.resolvedApi)
+        : ''
+      if (followBase !== '') saveForm.baseURL = followBase
+      setNote(tf('prov.followResolved', { api: providerApiLabel(followPlan.resolvedApi) }) + (followBase !== '' ? t('prov.followResolvedBase') : ''))
+    }
     setBusy(true)
-    setNote(null)
+    if (followPlan.resolvedApi === undefined) setNote(null)
     var existed = isRouteConfigured(presets, routeId)
-    var ops = providerSaveOps(routeId, form)
+    var ops = providerSaveOps(routeId, saveForm)
     // 目录外的自定义网关必须带 models 清单（官方校验：catalog 不描述这条路由时，
     // models 必须列在配置里，否则 "resolves no models" 整体拒绝——StepFun 就是它）。
     // 「发现模型」成功后弹出的清单里，只把用户勾选的写进去。
@@ -924,6 +941,7 @@ function AddProviderPanel(props: AddProviderPanelProps) {
         return modelPick[m.id] !== false
       })
       if (chosen.length === 0) {
+        setBusy(false)
         setNote(t('prov.pickSomeModels'))
         return
       }
@@ -3440,20 +3458,43 @@ export function ProviderSettingsSection() {
       setNote(t(bad))
       return
     }
-    // 「跟随目录」+ 目录外模型 = 宿主解析不到协议（没有目录条目可回退），保存必失败。
-    // 前置拦下，别等宿主拒绝（用户 11-25 决定）。判据必须是**宿主目录里该家的 id**——
-    // 用 detailsById 会把路由自己声明的目录外模型也算进来，等于永远不拦（用户 11-30 报：
-    // 选「跟随模型」后点保存既无反应也无报错，就是这条漏判后宿主拒绝、错误又落在页面底部）。
-    var hostIdsOfProvider = typeof hostCatalogOf() === 'object' && hostCatalogOf() !== null
-      ? (hostCatalogOf() as Record<string, string[]>)[account.id]
-      : undefined
-    var knownCatalogIds = new Set<string>(Array.isArray(hostIdsOfProvider) ? hostIdsOfProvider : [])
-    if (knownCatalogIds.size > 0 && needsExplicitApi(account.models, String(form.api ?? ''), knownCatalogIds)) {
-      setNote(t('prov.apiRequiredForUnlisted'))
-      showToast(t('prov.apiRequiredForUnlisted'), false)
+    // 「跟随模型」口径与添加面板同一条（followCatalogPlan）：校验目录按家判定、单协议家
+    // 放行（宿主 routeApi 兜底）、落不了地时按目录证据解析协议写入。模型全集取这条路由
+    // **当前声明**的 models——显式协议会覆盖它们每一个，证据求交保证写下去个个都说得了
+    // （用户 12-08 报：目录里明明有的模型被拦「目录外」、跟随模型保存不了）。
+    var declaredIds: string[] = []
+    if (Array.isArray(account.models)) {
+      for (var declaredIndex = 0; declaredIndex < account.models.length; declaredIndex += 1) {
+        var declaredRow = (account.models as unknown[])[declaredIndex]
+        var declaredMid = typeof declaredRow === 'string'
+          ? declaredRow
+          : declaredRow !== null && typeof declaredRow === 'object'
+            ? String((declaredRow as Record<string, unknown>)['id'] ?? '')
+            : ''
+        if (declaredMid !== '') declaredIds.push(declaredMid)
+      }
+    }
+    var followPlan = followCatalogPlan(account.id, declaredIds, String(form.api ?? ''), hostCatalogOf(), hostProtocolsOf(), detailsById)
+    if (followPlan.ok !== true) {
+      var conflictText = tf('prov.apiRequiredForUnlisted', { ids: followPlan.conflict.join('、') })
+      setNote(conflictText)
+      showToast(conflictText, false)
       return
     }
-    var ops = providerEditSaveOps(account.id, form, origin)
+    var saveForm: ProviderEditForm = form
+    if (followPlan.resolvedApi !== undefined && String(form.api ?? '') === '') {
+      saveForm = { ...form, api: followPlan.resolvedApi }
+      var editPreset = presets.find(function (p: ProviderPreset) { return p.id === account.id })
+      var followBase = String(form.baseURL ?? '').trim() === ''
+        ? followPlan.resolvedBaseURL || (editPreset !== undefined ? baseURLForApi(editPreset, followPlan.resolvedApi) : '')
+        : ''
+      if (followBase !== '') saveForm.baseURL = followBase
+      // 解析结果同步回编辑表单：草稿即所见，用户能直接看到写了什么、再改也方便
+      setEditField(account.id, 'api', followPlan.resolvedApi)
+      if (followBase !== '') setEditField(account.id, 'baseURL', followBase)
+      setNote(tf('prov.followResolved', { api: providerApiLabel(followPlan.resolvedApi) }) + (followBase !== '' ? t('prov.followResolvedBase') : ''))
+    }
+    var ops = providerEditSaveOps(account.id, saveForm, origin)
     if (ops.length === 0) {
       setNote(t('edit.noChange'))
       return

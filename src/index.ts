@@ -94,6 +94,15 @@ export interface PlanSnapshot {
 
 export const Config = bridge.ok ? bridge.plugin.Config : Schema.object({})
 
+/**
+ * 保存校验是不是由**桥接副本**在做：plain 语义下 bridge.plugin.apply 成功接管了 llm-pi-ai，
+ * 严格校验用的目录就是桥接选中的那份 pi-ai（activePiAiRoot）；volatile（内核原生接管）与
+ * 桥接不可用时，校验归原生官方 llm-pi-ai，目录是宿主自带那份（hostPiAiRoot）。
+ * /provider/models 下发的 hostCatalog/hostProtocols 必须跟校验同源，否则客户端拿错目录
+ * 做保存前拦截（用户 12-08：目录里明明有的模型被拦「目录外」）。
+ */
+let bridgeApplied = false
+
 export function apply(ctx: PluginContext, config: unknown): void {
   /** 拿宿主服务：ctx.get(name) 与 ctx.name 两种写法都支持，这里统一。 */
   const service = <T>(serviceName: string): T | undefined =>
@@ -115,7 +124,9 @@ export function apply(ctx: PluginContext, config: unknown): void {
       // 退化为纯计费模式，保住额度查询能力。
       try {
         bridge.plugin.apply(ctx, config)
+        bridgeApplied = true
       } catch (error) {
+        bridgeApplied = false
         logger?.warn?.(`llm bridge apply 失败，退化为纯计费模式：${error instanceof Error ? error.message : String(error)}`)
       }
     } else {
@@ -650,19 +661,22 @@ export function apply(ctx: PluginContext, config: unknown): void {
     return modelDetailsCache.value
   }
   /**
-   * 宿主内置 pi-ai 目录的模型 id 集（provider → id[]），随 /provider/models 下发。
+   * 保存校验真正用的那份 pi-ai 目录的模型 id 集（provider → id[]），随 /provider/models 下发。
    *
-   * 官方 `llm-pi-ai` 的保存校验用的是宿主那份 pi-ai（可能与桥接副本差几个版本）——
-   * 界面上看到的候选来自桥接目录，宿主不认识的 id 会存不进去。客户端拿这份集合
+   * 保存校验的归属跟内核/桥接形态走：桥接接管（plain）时是桥接副本 + 桥接选中的 pi-ai
+   * （activePiAiRoot）；内核原生接管（volatile）或桥接不可用时是官方 llm-pi-ai + 宿主自带
+   * 那份（hostPiAiRoot）。两份目录可能差几个版本——来源跟错，客户端就会按错目录做保存前
+   * 拦截（目录里明明有的模型被拦「目录外」，用户 12-08）。
+   * 界面上的候选来自 activePiAiRoot 的目录，这里这份不认识的 id 会存不进去；客户端拿它
    * 做保存前拦截，给出「未收录、不可用」的明确提示。
-   * 定位不到宿主 pi-ai 时返回 undefined（客户端跳过校验，不误伤）。
+   * 定位不到校验用那份 pi-ai 时返回 undefined（客户端跳过校验，不误伤）。
    */
   let hostCatalogCache: { at: number; value: { catalog: Record<string, string[]>; protocols: Record<string, string[]> } | undefined } | undefined
   const hostCatalog = (): { catalog: Record<string, string[]>; protocols: Record<string, string[]> } | undefined => {
     if (hostCatalogCache !== undefined && Date.now() - hostCatalogCache.at <= 60_000) return hostCatalogCache.value
     let value: { catalog: Record<string, string[]>; protocols: Record<string, string[]> } | undefined
     try {
-      const root = hostPiAiRoot()
+      const root = bridgeApplied ? activePiAiRoot() : hostPiAiRoot()
       if (root !== undefined) {
         const catalog: Record<string, string[]> = {}
         const protocols: Record<string, string[]> = {}
