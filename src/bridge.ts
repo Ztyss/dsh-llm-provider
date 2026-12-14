@@ -271,6 +271,19 @@ export function compareVersions(a: string, b: string): number {
 }
 
 /**
+ * specifier 里的包名：`@scope/name/subpath` → `@scope/name`，`name/subpath` → `name`。
+ *
+ * 桥接副本按 **specifier** 工作，但包目录、链田位置、旧链清理都只认**包名**：bundle 里
+ * `@scope/name/subpath` 这样的子路径导入（`@deepseek-ai/dsh-llm/message` 就是一条）
+ * 拿整串 specifier 去拼 `node_modules/` 必然拼出一个不存在的目录，于是该依赖既不进
+ * 归档改写、也不进链田，启动时只剩 `Cannot find package '@scope/name'`。
+ */
+export function specifierPackageName(specifier: string): string {
+  const parts = specifier.split('/')
+  return specifier.startsWith('@') ? parts.slice(0, 2).join('/') : (parts[0] ?? '')
+}
+
+/**
  * 从一个文件位置出发，沿 node_modules 链找出某个包的**包目录**。
  *
  * 用它代替手拼路径：包的依赖可能被提升到上层 node_modules（pnpm 的 hoisted 布局、dsh 把
@@ -282,11 +295,11 @@ export function compareVersions(a: string, b: string): number {
  * ERR_PACKAGE_PATH_NOT_EXPORTED。我们要的是包目录本身，逐层找
  * `node_modules/<包名>/package.json` 就够了，与 exports 怎么写无关。
  * @param fromFile - 解析起点（文件不必存在），通常是解析的用例方。
- * @param specifier - 包名。
+ * @param specifier - 包名，或包名加子路径（子路径部分会被忽略，见 {@link specifierPackageName}）。
  * @returns 包目录（绝对路径）；找不到返回 undefined。
  */
 function resolvePackageRoot(fromFile: string, specifier: string): string | undefined {
-  const parts = specifier.split('/')
+  const parts = specifierPackageName(specifier).split('/')
   let dir = dirname(fromFile)
   for (;;) {
     const candidate = join(dir, 'node_modules', ...parts)
@@ -1264,6 +1277,9 @@ ${restoreHint(host.integrity.version)}`
  * pi-ai 也一样：偏好拨 OFF（'dsh'）时中选的就是归档里 DSH 自带那份（实测探针：悬空 junction
  * 下 import pi-ai 子路径直接 `Cannot find package '@earendil-works/pi-ai'`），同样改写。
  *
+ * 包名后面带子路径的 specifier（`@deepseek-ai/dsh-llm/message`）按 exports 解出子路径入口
+ * 同样改写；解不出时挂的是**包名**那条链，不是子路径。
+ *
  * 一个指向没变的链不重建：避免每次启动都动一遍目录 mtime。目标不存在（悬空）则重建。
  * @param bundlePath - 官方 bundle 的入口文件（用来解析它依赖的包在哪）。
  * @param piAiRoot - 中选的 pi-ai 包目录。
@@ -1314,16 +1330,19 @@ export function syncBridgeLinks(bundlePath: string, piAiRoot: string): number {
 
   // 其余 bare specifier：归档里走改写、不走链田（理由见上面的说明）。解不出入口的才退回
   // 挂链——那种情况链会悬空，但至少错误形态与改动前一致，不会静默少一个依赖。
+  // 链田位置与旧链清理一律按**包名**：`@scope/name/subpath` 这类子路径导入和它的根导入
+  // 共用同一个包目录，链挂到子路径上既指不到包，还会把同包的根导入那条链摘错。
   for (const specifier of specifiers) {
     if (specifier.startsWith('@earendil-works/pi-ai')) continue // 上面已经处理过了
     const root = resolvePackageRoot(bundlePath, specifier)
+    const name = specifierPackageName(specifier)
     const url = archiveEntryUrl(root, specifier)
     if (url !== undefined) {
       rewrites.set(specifier, url)
-      dropFarmLink(farm, specifier) // 上一轮可能在这儿留了悬空链
+      dropFarmLink(farm, name) // 上一轮可能在这儿留了悬空链
       continue
     }
-    wire(specifier, root)
+    wire(name, root)
   }
   applyArchiveRewrites(bundlePath, rewrites)
   return links

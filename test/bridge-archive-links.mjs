@@ -38,7 +38,7 @@ function check(name, cond, extra) {
 const home = mkdtempSync(join(tmpdir(), 'dsh-archive-home-'))
 process.env.DSH_HOME = home
 
-const { archiveBase, archiveEntryUrl, bridgeRequirements, bundleSpecifiers, piAiArchiveRewrites, piAiRequirements, probePiAi, rewriteSpecifiers, syncBridgeLinks, removeTree } = await import('../lib/bridge.js')
+const { archiveBase, archiveEntryUrl, bridgeRequirements, bundleSpecifiers, piAiArchiveRewrites, piAiRequirements, probePiAi, rewriteSpecifiers, specifierPackageName, syncBridgeLinks, removeTree } = await import('../lib/bridge.js')
 
 const sandbox = mkdtempSync(join(tmpdir(), 'dsh-archive-src-'))
 const archive = join(sandbox, 'app.asar')
@@ -58,6 +58,8 @@ const bundlePath = join(bundleDir, 'index.js')
 const BUNDLE_SOURCE = [
   'import { launchEnvironmentOf } from "@deepseek-ai/dsh-launch-environment";',
   'import { LlmAdapter } from "@deepseek-ai/dsh-llm";',
+  'import { extractTextContent } from "@deepseek-ai/dsh-llm/message";',
+  'import { deepEqualJson } from "@deepseek-ai/dsh-util-values/sub";',
   'import { builtinModels, builtinProviders, getAllBuiltinModels, getBuiltinModels } from "@earendil-works/pi-ai/providers/all";',
   'import { anthropicMessagesApi } from "@earendil-works/pi-ai/api/anthropic-messages.lazy";',
   'import { openAICompletionsApi } from "@earendil-works/pi-ai/api/openai-completions.lazy";',
@@ -79,11 +81,19 @@ for (const name of ['dsh-launch-environment', 'dsh-llm']) {
     name: `@deepseek-ai/${name}`,
     version: '0.2.1-rc.2',
     type: 'module',
-    exports: { '.': { types: './lib/types/index.d.ts', default: './lib/index.js' } },
+    exports: {
+      '.': { types: './lib/types/index.d.ts', default: './lib/index.js' },
+      // 真包 0.3.0-rc.1 起有 `./message` 子路径，官方 bundle 就是按子路径导入的
+      ...(name === 'dsh-llm' ? { './message': { types: './lib/types/message.d.ts', default: './lib/types/message.js' } } : {}),
+    },
   })
   mkdirSync(join(pkg, 'lib'), { recursive: true })
   writeFileSync(join(pkg, 'lib', 'index.js'), `export const ${name.replace(/-/g, '_')} = 1\n`)
 }
+
+// `@deepseek-ai/dsh-llm/message` 的入口文件（exports 那条子路径指过来）
+mkdirSync(join(archive, 'node_modules', '@deepseek-ai', 'dsh-llm', 'lib', 'types'), { recursive: true })
+writeFileSync(join(archive, 'node_modules', '@deepseek-ai', 'dsh-llm', 'lib', 'types', 'message.js'), 'export const extractTextContent = 1')
 
 // bundle 实际 import 的 pi-ai 子路径，以及给探针 require 的存根导出
 const PI_AI_DIST_FILES = ['dist/providers/all.js', 'dist/api/anthropic-messages.lazy.js', 'dist/api/openai-completions.lazy.js', 'dist/api/openai-responses.lazy.js', 'dist/utils/overflow.js']
@@ -119,6 +129,18 @@ writeJson(join(brandDir, 'package.json'), {
 mkdirSync(join(brandDir, 'lib'), { recursive: true })
 writeFileSync(join(brandDir, 'lib', 'index.js'), 'export const brand = 1\n')
 
+// 真目录里带子路径导出的包：链必须挂在**包名**上，子路径靠 exports 自己解
+const valuesDir = join(realRoot, '@deepseek-ai', 'dsh-util-values')
+writeJson(join(valuesDir, 'package.json'), {
+  name: '@deepseek-ai/dsh-util-values',
+  version: '0.2.1-rc.2',
+  type: 'module',
+  exports: { '.': { default: './lib/index.js' }, './sub': { default: './lib/sub.js' } },
+})
+mkdirSync(join(valuesDir, 'lib'), { recursive: true })
+writeFileSync(join(valuesDir, 'lib', 'index.js'), 'export const deepEqualJson = 1')
+writeFileSync(join(valuesDir, 'lib', 'sub.js'), 'export const deepEqualJson = 1')
+
 // 开关拨 ON 时中选的 pi-ai：一个真目录（带 node_modules，跟安全区下载档同形）。
 // exports 与 dist 存根照归档那份给——探针会真的 require 它，缺一个子路径就解析不到。
 const piAiRoot = join(sandbox, 'pi-ai-1.3.0')
@@ -144,6 +166,13 @@ check('archiveBase 认出 app.asar', archiveBase(join('D:\\ProgramFiles\\DSH NEX
 check('archiveBase 认出 POSIX 归档', archiveBase('/opt/dsh/resources/app.asar/node_modules/x') === '/opt/dsh/resources/app.asar')
 check('archiveBase 对普通安装树返回 undefined', archiveBase(join('C:\\Users\\x\\AppData\\Roaming\\npm\\node_modules\\@deepseek-ai\\dsh')) === undefined)
 check('archiveBase 不把 .asar 当普通后缀漏掉', archiveBase('/a/b.asar/c/d.asar/e') === '/a/b.asar')
+
+// ---- 1b. 纯函数：specifier 的包名 ----
+check('根导入的包名就是 specifier', specifierPackageName('@deepseek-ai/dsh-llm') === '@deepseek-ai/dsh-llm')
+check('作用域包子路径只留包名', specifierPackageName('@deepseek-ai/dsh-llm/message') === '@deepseek-ai/dsh-llm', specifierPackageName('@deepseek-ai/dsh-llm/message'))
+check('多层子路径也只留包名', specifierPackageName('@deepseek-ai/dsh-llm/a/b') === '@deepseek-ai/dsh-llm')
+check('非作用域包带子路径留包名', specifierPackageName('typebox/value') === 'typebox', specifierPackageName('typebox/value'))
+check('单段包名原样返回', specifierPackageName('zod') === 'zod')
 
 // ---- 2. 纯函数：只改 import/export/from 后面的字面量 ----
 const rewrites = new Map([['@deepseek-ai/dsh-launch-environment', 'file:///D:/x/app.asar/node_modules/@deepseek-ai/dsh-launch-environment/lib/index.js']])
@@ -189,6 +218,14 @@ check('副本里数据字符串没被动', after.includes('const NOTE = "@deepse
 
 check('悬空链被摘掉了', existsSync(staleLink) === false)
 check('真目录依赖照旧挂了链', existsSync(join(farm, '@deepseek-ai', 'dsh-brand')) && lstatSync(join(farm, '@deepseek-ai', 'dsh-brand')).isSymbolicLink())
+// 归档包的子路径导入：按 exports 解到子路径入口再改写（0.3.0 起官方 bundle 的 `dsh-llm/message`）
+const messageUrl = pathToFileURL(join(archive, 'node_modules', '@deepseek-ai', 'dsh-llm', 'lib', 'types', 'message.js')).href
+check('归档包的子路径导入被改写成子路径入口 URL', after.includes(`from "${messageUrl}"`))
+check('归档包的子路径不在链田上留链', existsSync(join(farm, '@deepseek-ai', 'dsh-llm', 'message')) === false)
+// 真目录包的子路径导入：链挂在包名上，子路径由 exports 解
+check('真目录包的子路径导入按包名挂链', lstatSync(join(farm, '@deepseek-ai', 'dsh-util-values')).isSymbolicLink())
+check('真目录包不在子路径上挂链', existsSync(join(farm, '@deepseek-ai', 'dsh-util-values', 'sub')) === false)
+check('真目录包的子路径导入保持裸名', after.includes('from "@deepseek-ai/dsh-util-values/sub";'))
 check('pi-ai 链指向中选那份', readlinkSync(join(farm, '@earendil-works', 'pi-ai')) !== undefined)
 
 // ---- 5. 幂等：再跑一次副本内容不变 ----
