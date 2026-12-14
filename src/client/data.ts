@@ -409,15 +409,34 @@ export function apiCall(method: string, args: unknown, failMessage?: string): Pr
 }
 
 /**
- * 模型目录：session/modelCatalog 的同源 RPC（官方选择器走的是同一条）。
+ * 目录 RPC 的 method 名（首次成功后记下来，后续不再试探）。
+ *
+ * 0.3.0 起官方把目录查询从 `sessionController` 的 `session/modelCatalog` 挪到
+ * `modelController` 的 `models/catalog`（无参，result 多了 `failures`）；旧内核只有旧名。
+ * 两边下发的 value 同形：`{ groups, default }`——group 是 `{ id, name, models }`，
+ * model 是 `{ id, name, reasoning: { efforts: [{ id }], defaultEffort } }`。
+ */
+var catalogMethod = 'models/catalog'
+
+/**
+ * 模型目录：官方目录 RPC 的同源调用（官方选择器走的是同一条路）。
+ *
+ * 先试新 method，解不出（旧内核只有 `session/modelCatalog`，网关回 404 "not found"）再退回旧名。
+ * 名称只在第一次失败时换一次，之后固定——避免每次开面板都白打一个错请求。
  * @returns `{ groups, default }`；default 是宿主默认选择，官方用它兜底
  *   （`current = projected.next ?? catalog.default`）——会话还没选过模型时显示的就是它。
  */
-export function loadModelCatalog() {
-  return apiCall('session/modelCatalog', {}, t('data.catalogFailed')).then(function (value) {
-    var catalog = value === null || typeof value !== 'object' ? {} : value
-    return { groups: normalizeGroups(catalog.groups), default: normalizeSelection(catalog.default) }
-  })
+export function loadModelCatalog(): Promise<{ groups: ReturnType<typeof normalizeGroups>; default: ReturnType<typeof normalizeSelection> }> {
+  return apiCall(catalogMethod, {}, t('data.catalogFailed'))
+    .catch(function (error: unknown) {
+      if (catalogMethod !== 'models/catalog') throw error
+      catalogMethod = 'session/modelCatalog'
+      return apiCall(catalogMethod, {}, t('data.catalogFailed'))
+    })
+    .then(function (value) {
+      var catalog = value === null || typeof value !== 'object' ? {} : value
+      return { groups: normalizeGroups(catalog.groups), default: normalizeSelection(catalog.default) }
+    })
 }
 
 /** 一个 provider/model/reasoningEffort 选择；形状不对就当作没有。 */
