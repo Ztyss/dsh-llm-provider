@@ -151,6 +151,14 @@ export function apply(ctx: ClientContext) {
         // 同 priority 才冲突，不同 priority 是「遮蔽」，最小者渲染（slots 文档把
         // single 定义为 replacement point）。取负值即由我们渲染。
         priority: -10,
+        // 官方座位声明过的三个 child slot 要照抄：遮蔽 single 座位只换渲染者，声明仍归
+        // 唯一渲染者所有。缺了它们，别家 `slots.inject('conversation.input.model.options')`
+        // 永远等不到声明——0.3 的「智能体团队」开关就是这样静默消失的。
+        children: {
+          'conversation.input.model.label': { kind: 'single', scope: 'session', inline: true },
+          'conversation.input.model.options': { kind: 'list', scope: 'session' },
+          'conversation.input.model.pane': { kind: 'keyed', scope: 'session' },
+        },
         inject: directoryFace,
       },
       ModelSwitchSeat,

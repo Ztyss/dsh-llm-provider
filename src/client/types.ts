@@ -222,6 +222,9 @@ export interface FieldEvent {
   target: { value: string; checked?: boolean }
 }
 
+/** 座位框架的 child-render 面：`renderSlot(name, owner, opts)`，渲染别的插件注册进我们声明的子 slot 的条目。 */
+export type RenderSlotFn = (name: string, owner?: object, options?: { entryKey?: string; only?: string; fallback?: unknown }) => unknown
+
 /** conversation.input.model 座位的注入面：会话 + 官方目录 store + 两个动作（见 directoryFace）。 */
 export interface ModelSwitchSeatProps {
   sessionId: string
@@ -229,6 +232,11 @@ export interface ModelSwitchSeatProps {
   directory?: SnapshotStore
   load?: () => unknown
   select?: (selection: ModelSelection) => Promise<boolean>
+  /**
+   * 框架注入的 child-render 面（0.3 起）。座位组件只有声明过 children 才拿得到；
+   * 官方座位用它渲染别家塞进模型菜单的条目（「智能体团队」开关就走这里）。
+   */
+  renderSlot?: RenderSlotFn | undefined
 }
 
 /** 推理等级面板里的一行：Default（effort 为 undefined）或目录声明的某个档位。 */
@@ -256,6 +264,13 @@ export interface SlotsService {
   register: (descriptor: SlotDescriptor, component: unknown) => unknown
 }
 
+/** child slot 声明：kind/scope 与官方座位注册时的一致（见 ui-model-selection）。 */
+export interface SlotChildDeclaration {
+  kind?: 'single' | 'list' | 'keyed' | 'chain' | 'hoc'
+  scope?: 'root' | 'session' | 'session-maybe'
+  inline?: boolean
+}
+
 /** 座位描述符：两个座位用到的字段合集（inject 是「按会话产出注入面」的工厂）。 */
 export interface SlotDescriptor {
   name: string
@@ -263,6 +278,7 @@ export interface SlotDescriptor {
   priority?: number
   order?: number
   label?: () => unknown
+  children?: Record<string, SlotChildDeclaration>
   inject?: (sessionId: string) => unknown
 }
 

@@ -3,6 +3,10 @@
  *   触发器胶囊（模型名 + 思考强度 + Chevron）→ 根菜单两行（模型 / 推理等级，值右对齐 + ›）
  *   → 模型面板（我们的增强：搜索 + provider 过滤 + 能力徽章，样式走官方 token）
  *   → 推理等级面板（Default + 档位，选中打勾）。
+ *
+ * 官方座位还声明了三个 child slot（label / options / pane）。本座位遮蔽它之后同样声明
+ * 并渲染：`options` 是别家塞进根菜单的条目（0.3 的「智能体团队」开关），`pane` 是这些
+ * 条目点开后的面板，`label` 是模型名的徽标/别名装饰。
  */
 import react from 'react'
 import { accountsById, findModel, loadModelCatalog, loadModelDetailMap, loadPlanStatus, lookupDetail, normalizeGroups, onPlanChange, selectionCell, submitSelection, unwrap, usePolledSnapshot } from './data.js'
@@ -59,9 +63,17 @@ export function withEffortLadder(model: CatalogModel | undefined, detail: ModelD
   return { ...model, reasoning: { efforts: ladder, default: undefined } }
 }
 
+/** 贡献者条目点开的面板引用：key 对应 `conversation.input.model.pane` 的 entryKey。 */
+interface MenuPaneRef {
+  key: string
+  title: string
+}
+
 export function ModelSwitchSeat(props: ModelSwitchSeatProps) {
   var sessionId = props.sessionId
   var sessions = props.sessions
+  // 座位框架的 child-render 面：只有注册时声明过 children 的座位才拿得到（0.3 起）。
+  var renderSlot = typeof props.renderSlot === 'function' ? props.renderSlot : undefined
 
   var openState = react.useState(false)
   var open = openState[0]
@@ -69,6 +81,10 @@ export function ModelSwitchSeat(props: ModelSwitchSeatProps) {
   var paneState = react.useState('root')
   var pane = paneState[0]
   var setPane = paneState[1]
+  // 贡献者条目点开的面板（keyed child slot 的 entryKey 与标题）
+  var detailPaneState = react.useState(null as MenuPaneRef | null)
+  var detailPane = detailPaneState[0]
+  var setDetailPane = detailPaneState[1]
   var queryState = react.useState('')
   var query = queryState[0]
   var setQuery = queryState[1]
@@ -308,6 +324,7 @@ export function ModelSwitchSeat(props: ModelSwitchSeatProps) {
 
   function show() {
     setPane('root')
+    setDetailPane(null)
     setProviderFilter(null)
     setQuery('')
     setOpen(true)
@@ -474,8 +491,58 @@ export function ModelSwitchSeat(props: ModelSwitchSeatProps) {
     react.createElement('span', { className: 'ms_cellChev' }, chevronRightSvg()),
   )
 
+  /**
+   * 贡献者条目的公共控制面（与官方 ModelSelect 的 controls 同形）：
+   * `locked` 禁操作、`dismiss` 收起菜单、`reportFailure` 在菜单底部显示错误。
+   */
+  var controls = {
+    locked: busy,
+    dismiss: function () {
+      setOpen(false)
+      setPane('root')
+    },
+    reportFailure: function (message: unknown) {
+      setError(String(message))
+    },
+  }
+
+  // 别家插件注册进模型菜单的条目（0.3 的「智能体团队」开关就挂在这里）。官方座位用
+  // `conversation.input.model.options` 暴露这个位置；我们遮蔽座位后必须照原样渲染，
+  // 否则别家的 slots.inject 等不到声明、条目静默消失。
+  var optionEntries = null
+  if (renderSlot !== undefined) {
+    try {
+      optionEntries = renderSlot('conversation.input.model.options', {
+        ...controls,
+        openPane: function (next: { key: string; title: string }) {
+          setDetailPane(next)
+          setPane('detail')
+        },
+      })
+    } catch (cause) {
+      /* 某个贡献者的渲染失败不该让整个选择器打不开 */
+    }
+  }
+
   // ---- 模型面板：搜索 + provider 过滤 + 分组列表（能力徽章/上下文，选中打勾）----
   var needle = query.trim().toLowerCase()
+
+  /**
+   * 模型名走 child slot（`conversation.input.model.label`）：官方座位在这里插目录
+   * badge 与别家插件的别名（`inline: true`）。没有贡献者/渲染失败时退回模型 id。
+   */
+  function renderModelName(group: CatalogGroup, model: CatalogModel, selected: boolean): unknown {
+    if (renderSlot === undefined) return model.id
+    try {
+      return renderSlot(
+        'conversation.input.model.label',
+        { provider: { id: group.id, name: group.name }, model: model, placement: 'menu', selected: selected },
+        { fallback: model.id },
+      )
+    } catch (cause) {
+      return model.id
+    }
+  }
   var modelPane = null
   if (pane === 'model') {
     var chips = [
@@ -547,7 +614,7 @@ export function ModelSwitchSeat(props: ModelSwitchSeatProps) {
                   title: g.id + '/' + model.id,
                   onClick: function () { chooseModel(g.id, model.id) },
                 },
-                react.createElement('span', { className: 'ms_name' }, model.id),
+                react.createElement('span', { className: 'ms_name' }, renderModelName(g, model, isCurrent)),
                 react.createElement('span', { className: 'ms_capsCol' }, caps),
                 react.createElement('span', { className: 'ms_ctxCol' }, ctx === undefined ? '' : ctx),
                 react.createElement('span', { className: 'ms_check' }, isCurrent ? checkSvg() : null),
@@ -621,7 +688,28 @@ export function ModelSwitchSeat(props: ModelSwitchSeatProps) {
     effortPane = react.createElement('div', { className: 'ms_scroll' }, effortRows)
   }
 
-  var menuBody = pane === 'model' ? modelPane : pane === 'effort' ? effortPane : react.createElement('div', { style: { display: 'flex', flexDirection: 'column' } }, rootPane, effortCell)
+  // 贡献者条目点开的面板：keyed child slot 按 entryKey 分派，面板自己画标题与返回
+  // （返回用 controls.dismiss）。渲染失败只在面板里报错，不拖垮根菜单。
+  var detailView = null
+  if (pane === 'detail' && detailPane !== null && renderSlot !== undefined) {
+    try {
+      detailView = react.createElement(
+        'div',
+        { className: 'ms_scroll' },
+        renderSlot('conversation.input.model.pane', controls, { entryKey: detailPane.key }),
+      )
+    } catch (cause) {
+      detailView = react.createElement('div', { className: 'ms_status' }, String(cause))
+    }
+  }
+
+  var menuBody = pane === 'model'
+    ? modelPane
+    : pane === 'effort'
+      ? effortPane
+      : pane === 'detail' && detailView !== null
+        ? detailView
+        : react.createElement('div', { style: { display: 'flex', flexDirection: 'column' } }, rootPane, effortCell, optionEntries)
 
   // 面板高度自适应（用户批注）：provider 多（chips 换行）时卡片才放大到 560px，
   // provider 少（chips 一行装得下）恢复原 360px 尺寸

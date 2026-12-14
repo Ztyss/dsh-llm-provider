@@ -168,6 +168,23 @@ for (const name of expected) {
     throw new Error(`没有注册预期的座位：${name}`)
   }
 }
+
+// 模型座位遮蔽的是官方 single 座位：官方声明过的三个 child slot 要一起声明并渲染，
+// 否则别家 slots.inject 等不到声明（0.3 的「智能体团队」开关就是这样消失的）。
+const modelSeat = registrations.find((r) => r.options.name === 'conversation.input.model')
+const children = (modelSeat && modelSeat.options.children) || {}
+for (const [name, kind] of [
+  ['conversation.input.model.label', 'single'],
+  ['conversation.input.model.options', 'list'],
+  ['conversation.input.model.pane', 'keyed'],
+]) {
+  if (children[name] === undefined) throw new Error(`模型座位没有声明 child slot：${name}`)
+  if (children[name].kind !== kind) throw new Error(`child slot ${name} 的 kind 应为 ${kind}，实际 ${String(children[name].kind)}`)
+}
+for (const name of ['conversation.input.model.options', 'conversation.input.model.pane']) {
+  if (!source.includes(name)) throw new Error(`座位组件没有渲染 child slot：${name}`)
+}
+console.log('模型座位 child slot 声明:', Object.keys(children).join(' | '))
 const seat = registrations.find((r) => r.options.name === 'conversation.input.model')
 if (typeof seat.component !== 'function') throw new Error('模型座位组件不可用')
 // 座位靠 priority 遮蔽官方占用者（官方用默认 0），必须是负值
