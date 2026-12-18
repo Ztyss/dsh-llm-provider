@@ -8,7 +8,7 @@
  * 只认正整数字段值，多个同族字段取最小，非法值一律忽略。
  */
 import assert from 'node:assert/strict'
-import { fetchAvailableModels } from '../lib/available-models.js'
+import { fetchAvailableModels, fetchAvailableModelsFromEndpoints } from '../lib/available-models.js'
 
 let failures = 0
 function stubFetch(responder) {
@@ -159,6 +159,111 @@ await run('200 但响应不是清单 JSON → ok:false', async () => {
   const stub = stubFetch(() => ({ status: 200, body: 'welcome to nginx' }))
   const result = await fetchAvailableModels({ base: 'https://gw.example.com', isAnthropic: false }, 'k', stub.impl)
   assert.equal(result.ok, false)
+})
+
+// ---- 继承端点：按继承到的协议选路径与鉴权（opencode-go / opencode 跟随模型） ----
+await run('继承的 openai-completions 端点 → <base>/models + Bearer', async () => {
+  const stub = stubFetch(() => ({ status: 200, body: { data: [{ id: 'deepseek-v4.1-flash' }] } }))
+  const result = await fetchAvailableModels({
+    base: 'https://opencode.ai/inference/go/openai/v1',
+    api: 'openai-completions',
+    isAnthropic: false,
+  }, 'sk-oc', stub.impl)
+  assert.equal(result.ok, true)
+  assert.equal(stub.stats().seen[0].url, 'https://opencode.ai/inference/go/openai/v1/models')
+  assert.equal(stub.stats().seen[0].headers['Authorization'], 'Bearer sk-oc')
+  assert.equal(stub.stats().seen[0].headers['x-api-key'], undefined)
+  assert.deepEqual(result.models.map((m) => m.id), ['deepseek-v4.1-flash'])
+})
+
+await run('继承的 openai-responses 端点 → 同样 GET /models + Bearer', async () => {
+  const stub = stubFetch(() => ({ status: 200, body: { data: [] } }))
+  const result = await fetchAvailableModels({ base: 'https://gw.example/openai/v1', api: 'openai-responses', isAnthropic: false }, 'k', stub.impl)
+  assert.equal(result.ok, true)
+  assert.equal(stub.stats().seen[0].url, 'https://gw.example/openai/v1/models')
+  assert.equal(stub.stats().seen[0].headers['Authorization'], 'Bearer k')
+})
+
+await run('继承的 anthropic 端点 → base 末尾带 /v1 先剥掉再拼 /v1/models，x-api-key 鉴权', async () => {
+  const stub = stubFetch(() => ({ status: 200, body: { data: [{ id: 'claude-x' }] } }))
+  const result = await fetchAvailableModels({ base: 'https://opencode.ai/inference/go/anthropic/v1/', api: 'anthropic-messages', isAnthropic: true }, 'sk-ant', stub.impl)
+  assert.equal(result.ok, true)
+  assert.equal(stub.stats().seen[0].url, 'https://opencode.ai/inference/go/anthropic/v1/models')
+  assert.equal(stub.stats().seen[0].headers['x-api-key'], 'sk-ant')
+  assert.equal(stub.stats().seen[0].headers['anthropic-version'], '2023-06-01')
+  assert.equal(stub.stats().seen[0].headers['Authorization'], undefined)
+})
+
+await run('继承的 google-generative-ai 端点 → <base>/models + x-goog-api-key', async () => {
+  const stub = stubFetch(() => ({ status: 200, body: { models: [{ name: 'models/gemini-4' }] } }))
+  const result = await fetchAvailableModels({ base: 'https://gw.example/google/v1beta', api: 'google-generative-ai' }, 'sk-g', stub.impl)
+  assert.equal(result.ok, true)
+  assert.equal(stub.stats().seen[0].url, 'https://gw.example/google/v1beta/models')
+  assert.equal(stub.stats().seen[0].headers['x-goog-api-key'], 'sk-g')
+  assert.equal(stub.stats().seen[0].headers['Authorization'], undefined)
+})
+
+await run('不可列清单的协议 → 不发请求，如实回报不支持', async () => {
+  const stub = stubFetch(() => ({ status: 200, body: { data: [] } }))
+  const result = await fetchAvailableModels({ base: 'https://gw.example/systemone/v1', api: 'typesafe-system-one' }, 'k', stub.impl)
+  assert.equal(result.ok, false)
+  assert.equal(stub.stats().calls, 0)
+  assert.match(result.error, /不支持拉取模型清单/)
+})
+
+await run('多继承端点：逐个拉取、并集去重、补齐缺失元数据；个别端点失败不拖垮整体', async () => {
+  const stub = stubFetch((url) => {
+    if (url.startsWith('https://go.example/anthropic/')) {
+      return { status: 200, body: { data: [{ id: 'claude-x' }, { id: 'only-anth' }] } }
+    }
+    if (url.startsWith('https://go.example/openai/v1/')) {
+      return { status: 200, body: { data: [{ id: 'deepseek-v4.1-flash', context_length: 128000 }, { id: 'claude-x', context_length: 200000 }] } }
+    }
+    return { status: 404, body: 'no listing on this protocol' }
+  })
+  const endpoints = [
+    { base: 'https://go.example/anthropic', api: 'anthropic-messages', isAnthropic: true },
+    { base: 'https://go.example/openai/v1', api: 'openai-completions', isAnthropic: false },
+    { base: 'https://go.example/google/v1beta', api: 'google-generative-ai' },
+  ]
+  const result = await fetchAvailableModelsFromEndpoints(endpoints, 'sk-multi', stub.impl)
+  assert.equal(result.ok, true)
+  assert.equal(stub.stats().calls, 3)
+  assert.deepEqual(result.models, [
+    { id: 'claude-x', contextWindow: 200000 },
+    { id: 'only-anth' },
+    { id: 'deepseek-v4.1-flash', contextWindow: 128000 },
+  ])
+  const byUrl = Object.fromEntries(stub.stats().seen.map((entry) => [entry.url, entry.headers]))
+  assert.equal(byUrl['https://go.example/anthropic/v1/models']['x-api-key'], 'sk-multi')
+  assert.equal(byUrl['https://go.example/openai/v1/models']['Authorization'], 'Bearer sk-multi')
+  assert.equal(byUrl['https://go.example/google/v1beta/models']['x-goog-api-key'], 'sk-multi')
+})
+
+await run('多继承端点全部失败 → ok:false，错误里带各端点原因', async () => {
+  const stub = stubFetch((url) => (url.includes('/anthropic/') ? { status: 401, body: 'nope' } : { status: 404, body: 'missing' }))
+  const result = await fetchAvailableModelsFromEndpoints([
+    { base: 'https://go.example/anthropic', api: 'anthropic-messages', isAnthropic: true },
+    { base: 'https://go.example/openai/v1', api: 'openai-completions', isAnthropic: false },
+  ], 'k', stub.impl)
+  assert.equal(result.ok, false)
+  assert.match(result.error, /HTTP 401/)
+  assert.match(result.error, /HTTP 404/)
+})
+
+await run('单继承端点失败 → 保持原来的单端点错误文案', async () => {
+  const stub = stubFetch(() => ({ status: 404, body: 'not here' }))
+  const result = await fetchAvailableModelsFromEndpoints([
+    { base: 'https://go.example/openai/v1', api: 'openai-completions', isAnthropic: false },
+  ], 'k', stub.impl)
+  assert.equal(result.ok, false)
+  assert.equal(result.error, 'HTTP 404：not here')
+})
+
+await run('空端点列表 → ok:false 如实说明没有继承到的端点', async () => {
+  const result = await fetchAvailableModelsFromEndpoints([], 'k', async () => { throw new Error('不该发请求') })
+  assert.equal(result.ok, false)
+  assert.match(result.error, /没有可请求的地址/)
 })
 
 console.log(failures === 0 ? '\n可用模型拉取测试全部通过' : `\n可用模型拉取 ${failures} 项失败`)

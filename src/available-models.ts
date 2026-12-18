@@ -56,26 +56,54 @@ function smallestPositiveInt(record: AnyRecord, fields: readonly string[]): numb
   return smallest
 }
 
+/** 一条待拉取的端点：base 已去尾斜杠；api 给出时按它定路径/鉴权，否则按 isAnthropic 旧口径。 */
+export interface AvailableEndpoint {
+  base: string
+  isAnthropic?: boolean
+  api?: string | undefined
+}
+
+/** 清单拉取能读的协议：OpenAI 系 GET /models，Anthropic GET /v1/models，Gemini GET /models。 */
+const LISTABLE_PROTOCOLS: ReadonlySet<string> = new Set([
+  'openai-completions',
+  'openai-responses',
+  'anthropic-messages',
+  'google-generative-ai',
+])
+
 /**
  * 拉取一个端点的可用模型清单。
  *
- * @param endpoint - `{ base, isAnthropic }`：base 已去尾斜杠（resolveTestEndpoint 的产出）。
+ * @param endpoint - `{ base, api?, isAnthropic? }`：base 已去尾斜杠（resolveRouteEndpoints 的产出）。
+ *   api 缺省时按旧的 isAnthropic 口径（false = OpenAI 兼容 GET /models）。
  * @param key - 凭据值；undefined/空串 = 不带鉴权头（本地网关）。
  * @param fetchImpl - 请求实现（测试注入桩用）；缺省用 globalThis.fetch。
  */
 export async function fetchAvailableModels(
-  endpoint: { base: string; isAnthropic: boolean },
+  endpoint: AvailableEndpoint,
   key: string | undefined,
   fetchImpl?: FetchLike,
 ): Promise<AvailableModelsResult> {
-  const url = endpoint.isAnthropic ? endpoint.base + '/v1/models' : endpoint.base + '/models'
-  const headers: Record<string, string> = endpoint.isAnthropic
-    ? { 'anthropic-version': '2023-06-01' }
-    : {}
-  if (endpoint.isAnthropic) {
+  const base = endpoint.base.replace(/\/+$/, '')
+  const api = typeof endpoint.api === 'string' && endpoint.api !== ''
+    ? endpoint.api
+    : endpoint.isAnthropic === true ? 'anthropic-messages' : 'openai-completions'
+  if (!LISTABLE_PROTOCOLS.has(api)) return { ok: false, error: `协议 ${api} 不支持拉取模型清单` }
+  const headers: Record<string, string> = {}
+  let url: string
+  if (api === 'anthropic-messages') {
+    // 与内核 discoverModels 的 listingUrl 同款：base 末尾带 /v1 时先剥掉再拼 /v1/models，
+    // 其它协议原样拼 /models（base 当作前缀，不丢部署路径段）。
+    const root = base.endsWith('/v1') ? base.slice(0, -3) : base
+    url = root + '/v1/models'
+    headers['anthropic-version'] = '2023-06-01'
     if (typeof key === 'string' && key !== '') headers['x-api-key'] = key
-  } else if (typeof key === 'string' && key !== '') {
-    headers['Authorization'] = 'Bearer ' + key
+  } else if (api === 'google-generative-ai') {
+    url = base + '/models'
+    if (typeof key === 'string' && key !== '') headers['x-goog-api-key'] = key
+  } else {
+    url = base + '/models'
+    if (typeof key === 'string' && key !== '') headers['Authorization'] = 'Bearer ' + key
   }
   const doFetch = fetchImpl ?? (globalThis.fetch as unknown as FetchLike)
   let raw: string
@@ -124,6 +152,52 @@ export async function fetchAvailableModels(
       if (maxTokens !== undefined) entry.maxTokens = maxTokens
     }
     models.push(entry)
+  }
+  return { ok: true, models }
+}
+
+/**
+ * 拉取一条路由**继承到的全部端点**的可用模型清单并合并。
+ *
+ * 为什么不是一个端点：路由写「默认（跟随模型）」时每个模型继承自己的 api/baseUrl，
+ * 一条路由可能横跨多家端点（如 opencode-go 的 anthropic / openai / google 三个入口）。
+ * 逐个拉、成功的并集按 id 去重（同 id 先到者为准，缺的窗口/输出由后到者补齐）；
+ * 只要有一个端点成功就算成功（个别协议端点不提供清单不应拖垮整份结果）；
+ * 全部失败才回报错误，单端点时保持原来的错误文案。
+ */
+export async function fetchAvailableModelsFromEndpoints(
+  endpoints: readonly AvailableEndpoint[],
+  key: string | undefined,
+  fetchImpl?: FetchLike,
+): Promise<AvailableModelsResult> {
+  if (endpoints.length === 0) {
+    return { ok: false, error: '这条路由没有可请求的地址：未写 baseURL，目录里也没有它继承到的端点' }
+  }
+  const results = await Promise.all(endpoints.map((endpoint) => fetchAvailableModels(endpoint, key, fetchImpl)))
+  const models: EndpointModelMeta[] = []
+  const byId = new Map<string, EndpointModelMeta>()
+  const errors: string[] = []
+  let anyOk = false
+  for (const result of results) {
+    if (!result.ok) {
+      errors.push(result.error)
+      continue
+    }
+    anyOk = true
+    for (const model of result.models) {
+      const existing = byId.get(model.id)
+      if (existing === undefined) {
+        const copy: EndpointModelMeta = { ...model }
+        byId.set(model.id, copy)
+        models.push(copy)
+        continue
+      }
+      if (existing.contextWindow === undefined && model.contextWindow !== undefined) existing.contextWindow = model.contextWindow
+      if (existing.maxTokens === undefined && model.maxTokens !== undefined) existing.maxTokens = model.maxTokens
+    }
+  }
+  if (!anyOk) {
+    return { ok: false, error: errors.length === 1 ? errors[0]! : errors.join('；') }
   }
   return { ok: true, models }
 }

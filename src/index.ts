@@ -20,7 +20,7 @@
  * 显式操作时（添加/删除 provider、拨 pi-ai 开关）。
  */
 import Schema from '@deepseek-ai/schemastery'
-import { fetchAvailableModels } from './available-models.js'
+import { fetchAvailableModels, fetchAvailableModelsFromEndpoints } from './available-models.js'
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { activePiAiRoot, hostPiAiRoot, loadBridge, piAiNeedsRestart, readPiAiPreference, readVendorStatus, removeTree, safeInstalledVersions, safeRootDir, setPiAiPreference, vendorDir } from './bridge.js'
@@ -31,7 +31,9 @@ export { mergeBridgeProviders, readBaseProviders, readUserProviders, volatilePro
 import { enrichModelDetails, loadModelDetails, withAdapterModels, withDeclaredModels, type AdapterModelInfo, type ModelDetail } from './model-details.js'
 import { checkAndUpdate } from './updater.js'
 import { labelOf, providerRoutes, websiteOf, type ProviderRoute } from './routes.js'
-import { resolveTestEndpoint } from './pi-ai-names.js'
+import { resolveRouteEndpoints, resolveTestEndpoint } from './pi-ai-names.js'
+// 显式再导出：test/pi-ai-endpoint.mjs 直接吃 lib/pi-ai-names.js 的这些纯函数，不导出会被摇掉。
+export { piAiProviderEndpoint } from './pi-ai-names.js'
 import { presetsWithMeta } from './provider-presets.js'
 import { findAdapter } from './adapters/registry.js'
 import { findSharedCredentials } from './credential-check.js'
@@ -868,9 +870,9 @@ export function apply(ctx: PluginContext, config: unknown): void {
           json(res, 200, { ok: false, error: '缺少 modelId' })
           return
         }
-        const endpoint = resolveTestEndpoint(route)
+        const endpoint = resolveTestEndpoint(route, undefined, modelId)
         if (endpoint === undefined) {
-          json(res, 200, { ok: false, error: '这条路由没有可请求的地址：未写 baseURL，目录里也没有它的官方默认端点' })
+          json(res, 200, { ok: false, error: '这条路由没有可请求的地址：未写 baseURL，目录里也没有它继承到的端点' })
           return
         }
         const base = endpoint.base
@@ -900,7 +902,7 @@ export function apply(ctx: PluginContext, config: unknown): void {
             // 退回模型清单校验（GET /models），至少能验证「端点可达 + 模型在清单里」，
             // 并在结果里如实标注这是清单校验而非实连（用户批注）。
             if (response.status === 400) {
-              const list = await probeModelList(base, isAnthropic, credential.key)
+              const list = await probeModelList(endpoint, credential.key)
               if (list !== undefined) {
                 const served = list.ids.includes(modelId)
                 logger?.info?.(`test-model ${route.id}/${modelId}：探测被拒（HTTP 400），退回清单校验——${list.ids.length} 个模型，${served ? '包含' : '不包含'}该 id`)
@@ -922,8 +924,8 @@ export function apply(ctx: PluginContext, config: unknown): void {
   )
 
   /** 模型清单探测（清单校验回退用）：委托 {@link fetchAvailableModels}（解析规则钉在那边），只要 id 列表；拿不到返回 undefined。 */
-  async function probeModelList(base: string, isAnthropic: boolean, key: string): Promise<{ ids: string[] } | undefined> {
-    const result = await fetchAvailableModels({ base, isAnthropic }, key)
+  async function probeModelList(endpoint: { base: string; isAnthropic: boolean; api?: string | undefined }, key: string): Promise<{ ids: string[] } | undefined> {
+    const result = await fetchAvailableModels(endpoint, key)
     if (!result.ok) return undefined
     return { ids: result.models.map((model) => model.id) }
   }
@@ -937,20 +939,22 @@ export function apply(ctx: PluginContext, config: unknown): void {
       kind: 'exact',
       path: '/provider/available-models',
       handler: writeRoute(async (route, _parsed, res) => {
-        const endpoint = resolveTestEndpoint(route)
-        if (endpoint === undefined) {
-          json(res, 200, { ok: false, error: '这条路由没有可请求的地址：未写 baseURL，目录里也没有它的官方默认端点' })
+        // 「默认（跟随模型）」不写 baseURL/api 时，端点从目录里该路由的模型条目继承
+        // （opencode-go / opencode 这类多协议家端点挂在模型上）；可能不止一条，逐条拉取并合并。
+        const endpoints = resolveRouteEndpoints(route)
+        if (endpoints.length === 0) {
+          json(res, 200, { ok: false, error: '这条路由没有可请求的地址：未写 baseURL，目录里也没有它继承到的端点' })
           return
         }
         const credential = await resolveKey(route.apiKeyEnv)
         const key = credential.configured && typeof credential.key === 'string' && credential.key !== '' ? credential.key : undefined
-        const result = await fetchAvailableModels(endpoint, key)
+        const result = await fetchAvailableModelsFromEndpoints(endpoints, key)
         if (!result.ok) {
           logger?.info?.(`available-models ${route.id}：${result.error}`)
           json(res, 200, { ok: false, error: result.error })
           return
         }
-        logger?.info?.(`available-models ${route.id}：${result.models.length} 个模型`)
+        logger?.info?.(`available-models ${route.id}：${result.models.length} 个模型（继承端点 ${endpoints.length} 个）`)
         json(res, 200, { ok: true, models: result.models })
       }),
     }),

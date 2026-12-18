@@ -80,7 +80,10 @@ DSH-bundled copy — new pi-ai versions and model support arrive without waiting
 - **Available models, straight from the endpoint**: the "Available models" button next to
   "Add model" fetches the endpoint's model list (`POST /provider/available-models`; GET /models
   for openai-style, GET /v1/models for anthropic; credentials never leave the host, and the list
-  is fetched even without one — local gateways often serve /models unauthenticated). Filter by id,
+  is fetched even without one — local gateways often serve /models unauthenticated). A route left
+  on the default ("follow model", no baseURL/api) inherits endpoints from its catalog model entries
+  (multi-protocol providers such as opencode-go / opencode carry endpoints on the models); multiple
+  inherited endpoints are fetched and merged by id. Filter by id,
   select-all, "Add selected" into the draft: parameters prefill from endpoint metadata
   (context_length / max_completion_tokens field families, positive integers only, smallest of a
   family) > pi-ai catalog exact match / smallest tier > conservative constants; capabilities trust

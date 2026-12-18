@@ -34,6 +34,13 @@ const root = fakePiAiRoot({
   'bbb.js': 'export function bbbProvider() { return { id: "bbb", name: "BBB", getModels: function () { return [{ id: "m1", api: "openai-completions" }] } } }',
   // 缺省协议是 anthropic-messages 的 provider
   'anthropic.js': 'export function anthropicProvider() { return { id: "anthropic", name: "Anth", baseUrl: "https://anth.example", getModels: function () { return [{ id: "claude-x", api: "anthropic-messages" }] } } }',
+  // 多协议家 + 端点挂在模型条目上（opencode-go / opencode 的真实形状）：provider 级没有 baseUrl
+  'ccc.js': 'export function cccProvider() { return { id: "ccc", name: "CCC", getModels: function () { return ['
+    + '{ id: "c1", api: "anthropic-messages", baseUrl: "https://ccc.example/anthropic" },'
+    + '{ id: "c2", api: "openai-completions", baseUrl: "https://ccc.example/openai/v1/" },'
+    + '{ id: "c3", api: "openai-responses", baseUrl: "https://ccc.example/openai/v1" },'
+    + '{ id: "c4", api: "openai-completions" }'
+    + '] } } }',
   // 工厂一调就炸：不能拖垮整张表
   'boom.js': 'export function boomProvider() { throw new Error("工厂炸了") }',
   // 步进器要跳过的文件
@@ -77,6 +84,39 @@ if (typeof names.resolveTestEndpoint === 'function') {
 
   check('目录外 id 不硬猜 → undefined', names.resolveTestEndpoint({ id: 'nope' }, root) === undefined)
   check('目录里也没有端点 → undefined', names.resolveTestEndpoint({ id: 'bbb' }, root) === undefined)
+}
+
+// ---- 继承端点（跟随模型）：opencode-go / opencode 这类端点挂在模型条目上的目录 ----
+check('resolveRouteEndpoints 已导出', typeof names.resolveRouteEndpoints === 'function')
+if (typeof names.resolveRouteEndpoints === 'function') {
+  const ccc = names.piAiProviderEndpoint('ccc', root)
+  check('模型级端点：provider 级 baseUrl 如实为 undefined', ccc?.baseUrl === undefined, ccc)
+  check('模型级端点：缺省协议仍取首个模型的 api', ccc?.api === 'anthropic-messages', ccc)
+
+  const follow = names.resolveRouteEndpoints({ id: 'ccc' }, root)
+  check('跟随模型：从模型条目继承出全部去重端点', JSON.stringify(follow) === JSON.stringify([
+    { base: 'https://ccc.example/anthropic', isAnthropic: true, api: 'anthropic-messages' },
+    { base: 'https://ccc.example/openai/v1', isAnthropic: false, api: 'openai-completions' },
+  ]), follow)
+
+  const declared = names.resolveRouteEndpoints({ id: 'ccc', models: [{ id: 'c2' }] }, root)
+  check('声明了 models：只继承被声明模型所在端点', declared.length === 1 && declared[0].base === 'https://ccc.example/openai/v1' && declared[0].api === 'openai-completions', declared)
+
+  const declaredAnthropic = names.resolveRouteEndpoints({ id: 'ccc', models: [{ id: 'c1' }] }, root)
+  check('声明 anthropic 模型：继承到的端点按 anthropic 请求', declaredAnthropic.length === 1 && declaredAnthropic[0].isAnthropic === true && declaredAnthropic[0].base === 'https://ccc.example/anthropic', declaredAnthropic)
+
+  const explicitApi = names.resolveRouteEndpoints({ id: 'ccc', api: 'openai-completions' }, root)
+  check('显式 api 覆盖模型 api（与宿主解析同构），baseURL 仍继承', explicitApi.some((entry) => entry.base === 'https://ccc.example/openai/v1' && entry.isAnthropic === false && entry.api === 'openai-completions'), explicitApi)
+  check('显式 baseURL 仍优先（单端点）', JSON.stringify(names.resolveRouteEndpoints({ id: 'ccc', baseURL: 'https://mine.example/v1///' }, root))
+    === JSON.stringify([{ base: 'https://mine.example/v1', isAnthropic: true, api: 'anthropic-messages' }]), names.resolveRouteEndpoints({ id: 'ccc', baseURL: 'https://mine.example/v1///' }, root))
+
+  const byModel2 = names.resolveTestEndpoint({ id: 'ccc' }, root, 'c2')
+  check('测试指定模型：用该模型继承的端点与协议', byModel2?.base === 'https://ccc.example/openai/v1' && byModel2?.isAnthropic === false && byModel2?.api === 'openai-completions', byModel2)
+  const byModel1 = names.resolveTestEndpoint({ id: 'ccc' }, root, 'c1')
+  check('测试指定模型（anthropic 条目）：按 anthropic 协议', byModel1?.base === 'https://ccc.example/anthropic' && byModel1?.isAnthropic === true, byModel1)
+  const routeDefault = names.resolveTestEndpoint({ id: 'ccc' }, root)
+  check('不指定模型：取继承到的第一条端点', routeDefault?.base === 'https://ccc.example/anthropic' && routeDefault?.isAnthropic === true, routeDefault)
+  check('多协议家无 provider baseUrl 不再误报没有地址', routeDefault !== undefined)
 }
 
 // ---- 缓存按根隔离：换根重建不串台（对齐换 pi-ai 版本后的语义）----
